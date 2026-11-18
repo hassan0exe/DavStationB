@@ -41,4 +41,3 @@ private:
   SDL_GLContext m_context = nullptr;
   bool m_supports_negative_swap_interval = false;
 };
-
