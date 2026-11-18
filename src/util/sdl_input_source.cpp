@@ -131,15 +131,21 @@ static constexpr const char* s_sdl_default_led_colors[] = {
   "ffff00", // SDL-3
 };
 
-static void SetControllerRGBLED(SDL_GameController* gc, u32 color)
+static void SetControllerRGBLED(SDL_Gamepad* gc, u32 color)
 {
-  SDL_GameControllerSetLED(gc, (color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
+  SDL_SetGamepadLED(gc, (color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
+}
+
+static bool GamepadHasLED(SDL_Gamepad* gc)
+{
+  return SDL_GetBooleanProperty(SDL_GetGamepadProperties(gc), SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false);
 }
 
 static void SDLLogCallback(void* userdata, int category, SDL_LogPriority priority, const char* message)
 {
-  static constexpr LOGLEVEL priority_map[SDL_NUM_LOG_PRIORITIES] = {
-    LOGLEVEL_DEBUG,
+  static constexpr LOGLEVEL priority_map[SDL_LOG_PRIORITY_COUNT] = {
+    LOGLEVEL_DEBUG,   // SDL_LOG_PRIORITY_INVALID
+    LOGLEVEL_DEBUG,   // SDL_LOG_PRIORITY_TRACE
     LOGLEVEL_DEBUG,   // SDL_LOG_PRIORITY_VERBOSE
     LOGLEVEL_DEBUG,   // SDL_LOG_PRIORITY_DEBUG
     LOGLEVEL_INFO,    // SDL_LOG_PRIORITY_INFO
@@ -148,7 +154,10 @@ static void SDLLogCallback(void* userdata, int category, SDL_LogPriority priorit
     LOGLEVEL_ERROR,   // SDL_LOG_PRIORITY_CRITICAL
   };
 
-  Log::Write("SDL", "SDL", priority_map[priority], message);
+  const LOGLEVEL level = (static_cast<int>(priority) >= 0 && priority < SDL_LOG_PRIORITY_COUNT) ?
+                           priority_map[priority] :
+                           LOGLEVEL_ERROR;
+  Log::Write("SDL", "SDL", level, message);
 }
 
 bool SDLInputSource::ALLOW_EVENT_POLLING = true;
@@ -224,7 +233,7 @@ void SDLInputSource::LoadSettings(SettingsInterface& si)
     m_led_colors[i] = color;
 
     const auto it = GetControllerDataForPlayerId(i);
-    if (it == m_controllers.end() || !it->game_controller || !SDL_GameControllerHasLED(it->game_controller))
+    if (it == m_controllers.end() || !it->game_controller || !GamepadHasLED(it->game_controller))
       continue;
 
     SetControllerRGBLED(it->game_controller, color);
@@ -277,8 +286,7 @@ void SDLInputSource::SetHints()
     ERROR_LOG("Controller DB not found, it should be named '{}'", CONTROLLER_DB_FILENAME);
   }
 
-  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4_RUMBLE, m_controller_enhanced_mode ? "1" : "0");
-  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE, m_controller_enhanced_mode ? "1" : "0");
+  SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, m_controller_enhanced_mode ? "1" : "0");
   SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_PLAYER_LED, m_controller_ps5_player_led ? "1" : "0");
   SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_WII, "1");
   SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS3, "1");
@@ -296,24 +304,27 @@ void SDLInputSource::SetHints()
 
 bool SDLInputSource::InitializeSubsystem()
 {
-  if (SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC) < 0)
+  if (!SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_HAPTIC))
   {
-    ERROR_LOG("SDL_InitSubSystem(SDL_INIT_JOYSTICK |SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC) failed");
+    ERROR_LOG("SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_HAPTIC) failed: {}", SDL_GetError());
     return false;
   }
 
-  SDL_LogSetOutputFunction(SDLLogCallback, nullptr);
+  SDL_SetLogOutputFunction(SDLLogCallback, nullptr);
 #ifdef _DEBUG
-  SDL_LogSetAllPriority(SDL_LOG_PRIORITY_VERBOSE);
+  SDL_SetLogPriorities(SDL_LOG_PRIORITY_VERBOSE);
 #else
-  SDL_LogSetAllPriority(SDL_LOG_PRIORITY_INFO);
+  SDL_SetLogPriorities(SDL_LOG_PRIORITY_INFO);
 #endif
 
   // we should open the controllers as the connected events come in, so no need to do any more here
   m_sdl_subsystem_initialized = true;
-  INFO_LOG("{} controller mappings are loaded.", SDL_GameControllerNumMappings());
+
+  int num_mappings = 0;
+  if (char** mappings = SDL_GetGamepadMappings(&num_mappings))
+    SDL_free(mappings);
+  INFO_LOG("{} controller mappings are loaded.", num_mappings);
   return true;
-}
 
 void SDLInputSource::ShutdownSubsystem()
 {
@@ -322,7 +333,7 @@ void SDLInputSource::ShutdownSubsystem()
 
   if (m_sdl_subsystem_initialized)
   {
-    SDL_QuitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC);
+    SDL_QuitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_HAPTIC);
     m_sdl_subsystem_initialized = false;
   }
 }
@@ -350,7 +361,7 @@ std::vector<std::pair<std::string, std::string>> SDLInputSource::EnumerateDevice
   {
     std::string id = fmt::format("SDL-{}", cd.player_id);
 
-    const char* name = cd.game_controller ? SDL_GameControllerName(cd.game_controller) : SDL_JoystickName(cd.joystick);
+    const char* name = cd.game_controller ? SDL_GetGamepadName(cd.game_controller) : SDL_GetJoystickName(cd.joystick);
     if (name)
       ret.emplace_back(std::move(id), name);
     else
@@ -561,17 +572,17 @@ bool SDLInputSource::IsHandledInputEvent(const SDL_Event* ev)
 {
   switch (ev->type)
   {
-    case SDL_CONTROLLERDEVICEADDED:
-    case SDL_CONTROLLERDEVICEREMOVED:
-    case SDL_JOYDEVICEADDED:
-    case SDL_JOYDEVICEREMOVED:
-    case SDL_CONTROLLERAXISMOTION:
-    case SDL_CONTROLLERBUTTONDOWN:
-    case SDL_CONTROLLERBUTTONUP:
-    case SDL_JOYAXISMOTION:
-    case SDL_JOYBUTTONDOWN:
-    case SDL_JOYBUTTONUP:
-    case SDL_JOYHATMOTION:
+    case SDL_EVENT_GAMEPAD_ADDED:
+    case SDL_EVENT_GAMEPAD_REMOVED:
+    case SDL_EVENT_JOYSTICK_ADDED:
+    case SDL_EVENT_JOYSTICK_REMOVED:
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+    case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+    case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+    case SDL_EVENT_JOYSTICK_BUTTON_UP:
+    case SDL_EVENT_JOYSTICK_HAT_MOTION:
       return true;
 
     default:
@@ -583,58 +594,58 @@ bool SDLInputSource::ProcessSDLEvent(const SDL_Event* event)
 {
   switch (event->type)
   {
-    case SDL_CONTROLLERDEVICEADDED:
+    case SDL_EVENT_GAMEPAD_ADDED:
     {
-      INFO_LOG("Controller {} inserted", event->cdevice.which);
-      OpenDevice(event->cdevice.which, true);
+      INFO_LOG("Controller {} inserted", event->gdevice.which);
+      OpenDevice(event->gdevice.which, true);
       return true;
     }
 
-    case SDL_CONTROLLERDEVICEREMOVED:
+    case SDL_EVENT_GAMEPAD_REMOVED:
     {
-      INFO_LOG("Controller {} removed", event->cdevice.which);
-      CloseDevice(event->cdevice.which);
+      INFO_LOG("Controller {} removed", event->gdevice.which);
+      CloseDevice(event->gdevice.which);
       return true;
     }
 
-    case SDL_JOYDEVICEADDED:
+    case SDL_EVENT_JOYSTICK_ADDED:
     {
-      // Let game controller handle.. well.. game controllers.
-      if (SDL_IsGameController(event->jdevice.which))
+      // Let gamepad handle.. well.. gamepads.
+      if (SDL_IsGamepad(event->jdevice.which))
         return false;
 
       INFO_LOG("Joystick {} inserted", event->jdevice.which);
-      OpenDevice(event->cdevice.which, false);
+      OpenDevice(event->jdevice.which, false);
       return true;
     }
     break;
 
-    case SDL_JOYDEVICEREMOVED:
+    case SDL_EVENT_JOYSTICK_REMOVED:
     {
-      if (auto it = GetControllerDataForJoystickId(event->cdevice.which);
+      if (auto it = GetControllerDataForJoystickId(event->jdevice.which);
           it != m_controllers.end() && it->game_controller)
         return false;
 
       INFO_LOG("Joystick {} removed", event->jdevice.which);
-      CloseDevice(event->cdevice.which);
+      CloseDevice(event->jdevice.which);
       return true;
     }
 
-    case SDL_CONTROLLERAXISMOTION:
-      return HandleControllerAxisEvent(&event->caxis);
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+      return HandleControllerAxisEvent(&event->gaxis);
 
-    case SDL_CONTROLLERBUTTONDOWN:
-    case SDL_CONTROLLERBUTTONUP:
-      return HandleControllerButtonEvent(&event->cbutton);
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+      return HandleControllerButtonEvent(&event->gbutton);
 
-    case SDL_JOYAXISMOTION:
+    case SDL_EVENT_JOYSTICK_AXIS_MOTION:
       return HandleJoystickAxisEvent(&event->jaxis);
 
-    case SDL_JOYBUTTONDOWN:
-    case SDL_JOYBUTTONUP:
+    case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+    case SDL_EVENT_JOYSTICK_BUTTON_UP:
       return HandleJoystickButtonEvent(&event->jbutton);
 
-    case SDL_JOYHATMOTION:
+    case SDL_EVENT_JOYSTICK_HAT_MOTION:
       return HandleJoystickHatEvent(&event->jhat);
 
     default:
@@ -658,7 +669,7 @@ SDL_Joystick* SDLInputSource::GetJoystickForDevice(std::string_view device)
   return it->joystick;
 }
 
-SDLInputSource::ControllerDataVector::iterator SDLInputSource::GetControllerDataForJoystickId(int id)
+SDLInputSource::ControllerDataVector::iterator SDLInputSource::GetControllerDataForJoystickId(SDL_JoystickID id)
 {
   return std::find_if(m_controllers.begin(), m_controllers.end(),
                       [id](const ControllerData& cd) { return cd.joystick_id == id; });
@@ -687,47 +698,44 @@ int SDLInputSource::GetFreePlayerId() const
   return 0;
 }
 
-bool SDLInputSource::OpenDevice(int index, bool is_gamecontroller)
+bool SDLInputSource::OpenDevice(SDL_JoystickID id, bool is_gamecontroller)
 {
-  SDL_GameController* gcontroller;
+  SDL_Gamepad* gcontroller;
   SDL_Joystick* joystick;
 
   if (is_gamecontroller)
   {
-    gcontroller = SDL_GameControllerOpen(index);
-    joystick = gcontroller ? SDL_GameControllerGetJoystick(gcontroller) : nullptr;
+    gcontroller = SDL_OpenGamepad(id);
+    joystick = gcontroller ? SDL_GetGamepadJoystick(gcontroller) : nullptr;
   }
   else
   {
     gcontroller = nullptr;
-    joystick = SDL_JoystickOpen(index);
+    joystick = SDL_OpenJoystick(id);
   }
 
   if (!gcontroller && !joystick)
   {
-    ERROR_LOG("Failed to open controller {}", index);
-    if (gcontroller)
-      SDL_GameControllerClose(gcontroller);
-
+    ERROR_LOG("Failed to open controller {}: {}", id, SDL_GetError());
     return false;
   }
 
-  const int joystick_id = SDL_JoystickInstanceID(joystick);
-  int player_id = gcontroller ? SDL_GameControllerGetPlayerIndex(gcontroller) : SDL_JoystickGetPlayerIndex(joystick);
+  const SDL_JoystickID joystick_id = SDL_GetJoystickID(joystick);
+  int player_id = gcontroller ? SDL_GetGamepadPlayerIndex(gcontroller) : SDL_GetJoystickPlayerIndex(joystick);
   if (player_id < 0 || GetControllerDataForPlayerId(player_id) != m_controllers.end())
   {
     const int free_player_id = GetFreePlayerId();
     WARNING_LOG("Controller {} (joystick {}) returned player ID {}, which is invalid or in use. Using ID {} instead.",
-                index, joystick_id, player_id, free_player_id);
+                id, joystick_id, player_id, free_player_id);
     player_id = free_player_id;
   }
 
-  const char* name = gcontroller ? SDL_GameControllerName(gcontroller) : SDL_JoystickName(joystick);
+  const char* name = gcontroller ? SDL_GetGamepadName(gcontroller) : SDL_GetJoystickName(joystick);
   if (!name)
     name = "Unknown Device";
 
   VERBOSE_LOG("Opened {} {} (instance id {}, player id {}): {}", is_gamecontroller ? "game controller" : "joystick",
-              index, joystick_id, player_id, name);
+              id, joystick_id, player_id, name);
 
   ControllerData cd = {};
   cd.player_id = player_id;
@@ -738,49 +746,59 @@ bool SDLInputSource::OpenDevice(int index, bool is_gamecontroller)
 
   if (gcontroller)
   {
-    const int num_axes = SDL_JoystickNumAxes(joystick);
-    const int num_buttons = SDL_JoystickNumButtons(joystick);
+    const int num_axes = SDL_GetNumJoystickAxes(joystick);
+    const int num_buttons = SDL_GetNumJoystickButtons(joystick);
     cd.joy_axis_used_in_gc.resize(num_axes, false);
     cd.joy_button_used_in_gc.resize(num_buttons, false);
-    auto mark_bind = [&](SDL_GameControllerButtonBind bind) {
-      if (bind.bindType == SDL_CONTROLLER_BINDTYPE_AXIS && bind.value.axis < num_axes)
-        cd.joy_axis_used_in_gc[bind.value.axis] = true;
-      if (bind.bindType == SDL_CONTROLLER_BINDTYPE_BUTTON && bind.value.button < num_buttons)
-        cd.joy_button_used_in_gc[bind.value.button] = true;
-    };
-    for (size_t i = 0; i < std::size(s_sdl_axis_names); i++)
-      mark_bind(SDL_GameControllerGetBindForAxis(gcontroller, static_cast<SDL_GameControllerAxis>(i)));
-    for (size_t i = 0; i < std::size(s_sdl_button_names); i++)
-      mark_bind(SDL_GameControllerGetBindForButton(gcontroller, static_cast<SDL_GameControllerButton>(i)));
+
+    int num_bindings = 0;
+    if (SDL_GamepadBinding** bindings = SDL_GetGamepadBindings(gcontroller, &num_bindings))
+    {
+      for (int i = 0; i < num_bindings; i++)
+      {
+        const SDL_GamepadBinding* bind = bindings[i];
+        if (bind->input_type == SDL_GAMEPAD_BINDTYPE_AXIS && bind->input.axis.axis >= 0 &&
+            bind->input.axis.axis < num_axes)
+        {
+          cd.joy_axis_used_in_gc[bind->input.axis.axis] = true;
+        }
+        else if (bind->input_type == SDL_GAMEPAD_BINDTYPE_BUTTON && bind->input.button >= 0 &&
+                 bind->input.button < num_buttons)
+        {
+          cd.joy_button_used_in_gc[bind->input.button] = true;
+        }
+      }
+      SDL_free(bindings);
+    }
 
     VERBOSE_LOG("Controller {} has {} axes and {} buttons", player_id, num_axes, num_buttons);
   }
   else
   {
     // GC doesn't have the concept of hats, so we only need to do this for joysticks.
-    const int num_hats = SDL_JoystickNumHats(joystick);
+    const int num_hats = SDL_GetNumJoystickHats(joystick);
     if (num_hats > 0)
       cd.last_hat_state.resize(static_cast<size_t>(num_hats), u8(0));
 
-    VERBOSE_LOG("Joystick {} has {} axes, {} buttons and {} hats", player_id, SDL_JoystickNumAxes(joystick),
-                SDL_JoystickNumButtons(joystick), num_hats);
+    VERBOSE_LOG("Joystick {} has {} axes, {} buttons and {} hats", player_id, SDL_GetNumJoystickAxes(joystick),
+                SDL_GetNumJoystickButtons(joystick), num_hats);
   }
 
-  cd.use_game_controller_rumble = (gcontroller && SDL_GameControllerRumble(gcontroller, 0, 0, 0) == 0);
+  cd.use_game_controller_rumble = (gcontroller && SDL_RumbleGamepad(gcontroller, 0, 0, 0));
   if (cd.use_game_controller_rumble)
   {
     VERBOSE_LOG("Rumble is supported on '{}' via gamecontroller", name);
   }
   else
   {
-    SDL_Haptic* haptic = SDL_HapticOpenFromJoystick(joystick);
+    SDL_Haptic* haptic = SDL_OpenHapticFromJoystick(joystick);
     if (haptic)
     {
       SDL_HapticEffect ef = {};
       ef.leftright.type = SDL_HAPTIC_LEFTRIGHT;
       ef.leftright.length = 1000;
 
-      int ef_id = SDL_HapticNewEffect(haptic, &ef);
+      const SDL_HapticEffectID ef_id = SDL_CreateHapticEffect(haptic, &ef);
       if (ef_id >= 0)
       {
         cd.haptic = haptic;
@@ -789,14 +807,14 @@ bool SDLInputSource::OpenDevice(int index, bool is_gamecontroller)
       else
       {
         ERROR_LOG("Failed to create haptic left/right effect: {}", SDL_GetError());
-        if (SDL_HapticRumbleSupported(haptic) && SDL_HapticRumbleInit(haptic) != 0)
+        if (SDL_HapticRumbleSupported(haptic) && SDL_InitHapticRumble(haptic))
         {
           cd.haptic = haptic;
         }
         else
         {
           ERROR_LOG("No haptic rumble supported: {}", SDL_GetError());
-          SDL_HapticClose(haptic);
+          SDL_CloseHaptic(haptic);
         }
       }
     }
@@ -808,8 +826,7 @@ bool SDLInputSource::OpenDevice(int index, bool is_gamecontroller)
   if (!cd.haptic && !cd.use_game_controller_rumble)
     VERBOSE_LOG("Rumble is not supported on '{}'", name);
 
-  if (player_id >= 0 && static_cast<u32>(player_id) < MAX_LED_COLORS && gcontroller &&
-      SDL_GameControllerHasLED(gcontroller))
+  if (player_id >= 0 && static_cast<u32>(player_id) < MAX_LED_COLORS && gcontroller && GamepadHasLED(gcontroller))
   {
     SetControllerRGBLED(gcontroller, m_led_colors[player_id]);
   }
@@ -820,9 +837,9 @@ bool SDLInputSource::OpenDevice(int index, bool is_gamecontroller)
   return true;
 }
 
-bool SDLInputSource::CloseDevice(int joystick_index)
+bool SDLInputSource::CloseDevice(SDL_JoystickID joystick_id)
 {
-  auto it = GetControllerDataForJoystickId(joystick_index);
+  auto it = GetControllerDataForJoystickId(joystick_id);
   if (it == m_controllers.end())
     return false;
 
@@ -831,12 +848,12 @@ bool SDLInputSource::CloseDevice(int joystick_index)
     fmt::format("SDL-{}", it->player_id));
 
   if (it->haptic)
-    SDL_HapticClose(it->haptic);
+    SDL_CloseHaptic(it->haptic);
 
   if (it->game_controller)
-    SDL_GameControllerClose(it->game_controller);
+    SDL_CloseGamepad(it->game_controller);
   else
-    SDL_JoystickClose(it->joystick);
+    SDL_CloseJoystick(it->joystick);
 
   m_controllers.erase(it);
   return true;
@@ -847,7 +864,7 @@ static float NormalizeS16(s16 value)
   return static_cast<float>(value) / (value < 0 ? 32768.0f : 32767.0f);
 }
 
-bool SDLInputSource::HandleControllerAxisEvent(const SDL_ControllerAxisEvent* ev)
+bool SDLInputSource::HandleControllerAxisEvent(const SDL_GamepadAxisEvent* ev)
 {
   auto it = GetControllerDataForJoystickId(ev->which);
   if (it == m_controllers.end())
@@ -858,7 +875,7 @@ bool SDLInputSource::HandleControllerAxisEvent(const SDL_ControllerAxisEvent* ev
   return true;
 }
 
-bool SDLInputSource::HandleControllerButtonEvent(const SDL_ControllerButtonEvent* ev)
+bool SDLInputSource::HandleControllerButtonEvent(const SDL_GamepadButtonEvent* ev)
 {
   auto it = GetControllerDataForJoystickId(ev->which);
   if (it == m_controllers.end())
@@ -868,7 +885,7 @@ bool SDLInputSource::HandleControllerButtonEvent(const SDL_ControllerButtonEvent
   const GenericInputBinding generic_key = (ev->button < std::size(s_sdl_generic_binding_button_mapping)) ?
                                             s_sdl_generic_binding_button_mapping[ev->button] :
                                             GenericInputBinding::Unknown;
-  InputManager::InvokeEvents(key, (ev->state == SDL_PRESSED) ? 1.0f : 0.0f, generic_key);
+  InputManager::InvokeEvents(key, ev->down ? 1.0f : 0.0f, generic_key);
   return true;
 }
 
@@ -895,7 +912,7 @@ bool SDLInputSource::HandleJoystickButtonEvent(const SDL_JoyButtonEvent* ev)
   const u32 button =
     ev->button + static_cast<u32>(std::size(s_sdl_button_names)); // Ensure we don't conflict with GC buttons
   const InputBindingKey key(MakeGenericControllerButtonKey(InputSourceType::SDL, it->player_id, button));
-  InputManager::InvokeEvents(key, (ev->state == SDL_PRESSED) ? 1.0f : 0.0f);
+  InputManager::InvokeEvents(key, ev->down ? 1.0f : 0.0f);
   return true;
 }
 
@@ -1052,7 +1069,7 @@ void SDLInputSource::SendRumbleUpdate(ControllerData* cd)
 
   if (cd->use_game_controller_rumble)
   {
-    SDL_GameControllerRumble(cd->game_controller, cd->rumble_intensity[0], cd->rumble_intensity[1], DURATION);
+    SDL_RumbleGamepad(cd->game_controller, cd->rumble_intensity[0], cd->rumble_intensity[1], DURATION);
     return;
   }
 
@@ -1065,12 +1082,12 @@ void SDLInputSource::SendRumbleUpdate(ControllerData* cd)
       ef.leftright.large_magnitude = cd->rumble_intensity[0];
       ef.leftright.small_magnitude = cd->rumble_intensity[1];
       ef.leftright.length = DURATION;
-      SDL_HapticUpdateEffect(cd->haptic, cd->haptic_left_right_effect, &ef);
-      SDL_HapticRunEffect(cd->haptic, cd->haptic_left_right_effect, SDL_HAPTIC_INFINITY);
+      SDL_UpdateHapticEffect(cd->haptic, cd->haptic_left_right_effect, &ef);
+      SDL_RunHapticEffect(cd->haptic, cd->haptic_left_right_effect, SDL_HAPTIC_INFINITY);
     }
     else
     {
-      SDL_HapticStopEffect(cd->haptic, cd->haptic_left_right_effect);
+      SDL_StopHapticEffect(cd->haptic, cd->haptic_left_right_effect);
     }
   }
   else
@@ -1078,9 +1095,9 @@ void SDLInputSource::SendRumbleUpdate(ControllerData* cd)
     const float strength =
       static_cast<float>(std::max(cd->rumble_intensity[0], cd->rumble_intensity[1])) * (1.0f / 65535.0f);
     if (strength > 0.0f)
-      SDL_HapticRumblePlay(cd->haptic, strength, DURATION);
+      SDL_PlayHapticRumble(cd->haptic, strength, DURATION);
     else
-      SDL_HapticRumbleStop(cd->haptic);
+      SDL_StopHapticRumble(cd->haptic);
   }
 }
 
