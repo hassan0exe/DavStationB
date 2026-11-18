@@ -20,6 +20,7 @@ struct WindowInfo
     MacOS,
     Android,
     Display,
+    SDL,
   };
 
   Type type = Type::Surfaceless;

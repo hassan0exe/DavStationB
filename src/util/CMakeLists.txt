@@ -120,6 +120,13 @@ if(ENABLE_OPENGL)
     )
     target_compile_definitions(util PRIVATE "-DENABLE_EGL=1")
 
+    if(NOT ANDROID)
+      target_sources(util PRIVATE
+        opengl_context_sdl.cpp
+        opengl_context_sdl.h
+      )
+    endif()
+
     if(ENABLE_X11)
       target_sources(util PRIVATE
         opengl_context_egl_x11.cpp

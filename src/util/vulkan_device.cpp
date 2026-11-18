@@ -27,6 +27,10 @@
 #include <limits>
 #include <mutex>
 
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__ANDROID__)
+#include <SDL3/SDL_vulkan.h>
+#endif
+
 Log_SetChannel(VulkanDevice);
 
 // TODO: VK_KHR_display.
@@ -261,6 +265,32 @@ bool VulkanDevice::SelectInstanceExtensions(ExtensionList* extension_list, const
 #if defined(VK_USE_PLATFORM_ANDROID_KHR)
   if (wi.type == WindowInfo::Type::Android && !SupportsExtension(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME, true))
     return false;
+#endif
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__ANDROID__)
+  if (wi.type == WindowInfo::Type::SDL)
+  {
+    // SDL decides which surface extensions it needs (VK_KHR_display on KMSDRM).
+    Uint32 sdl_extension_count = 0;
+    const char* const* sdl_extensions = SDL_Vulkan_GetInstanceExtensions(&sdl_extension_count);
+    if (!sdl_extensions)
+    {
+      ERROR_LOG("SDL_Vulkan_GetInstanceExtensions() failed: {}", SDL_GetError());
+      return false;
+    }
+
+    for (Uint32 i = 0; i < sdl_extension_count; i++)
+    {
+      const char* name = sdl_extensions[i];
+      if (std::any_of(extension_list->begin(), extension_list->end(),
+                      [name](const char* enabled) { return (std::strcmp(enabled, name) == 0); }))
+      {
+        continue;
+      }
+
+      if (!SupportsExtension(name, true))
+        return false;
+    }
+  }
 #endif
 
   // VK_EXT_debug_utils

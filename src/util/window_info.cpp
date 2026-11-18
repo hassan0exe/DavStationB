@@ -173,6 +173,7 @@ std::optional<float> WindowInfo::QueryRefreshRateForWindow(const WindowInfo& wi)
 }
 
 #else
+#include <SDL3/SDL.h>
 
 #ifdef ENABLE_X11
 
@@ -308,12 +309,38 @@ static std::optional<float> GetRefreshRateFromXRandR(const WindowInfo& wi)
 
 #endif // ENABLE_X11
 
+static std::optional<float> GetRefreshRateFromSDL(const WindowInfo& wi)
+{
+  SDL_Window* const window = static_cast<SDL_Window*>(wi.window_handle);
+  const SDL_DisplayID display = window ? SDL_GetDisplayForWindow(window) : 0;
+  const SDL_DisplayMode* mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
+  if (!mode)
+  {
+    ERROR_LOG("Failed to get SDL display mode: {}", SDL_GetError());
+    return std::nullopt;
+  }
+
+  if (mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0)
+  {
+    return static_cast<float>(static_cast<double>(mode->refresh_rate_numerator) /
+                              static_cast<double>(mode->refresh_rate_denominator));
+  }
+
+  if (mode->refresh_rate > 0.0f)
+    return mode->refresh_rate;
+
+  return std::nullopt;
+}
+
 std::optional<float> WindowInfo::QueryRefreshRateForWindow(const WindowInfo& wi)
 {
 #if defined(ENABLE_X11)
   if (wi.type == WindowInfo::Type::X11)
     return GetRefreshRateFromXRandR(wi);
 #endif
+
+  if (wi.type == WindowInfo::Type::SDL)
+    return GetRefreshRateFromSDL(wi);
 
   return std::nullopt;
 }

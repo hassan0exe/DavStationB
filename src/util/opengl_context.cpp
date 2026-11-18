@@ -23,6 +23,7 @@
 #include "opengl_context_egl_android.h"
 #else
 #ifdef ENABLE_EGL
+#include "opengl_context_egl.h"
 #ifdef ENABLE_WAYLAND
 #include "opengl_context_egl_wayland.h"
 #endif
@@ -30,6 +31,7 @@
 #include "opengl_context_egl_x11.h"
 #endif
 #endif
+#include "opengl_context_sdl.h"
 #endif
 
 Log_SetChannel(OpenGLContext);
@@ -165,6 +167,8 @@ std::unique_ptr<OpenGLContext> OpenGLContext::Create(const WindowInfo& wi, Error
 #endif
   if (wi.type == WindowInfo::Type::Surfaceless)
     context = OpenGLContextEGL::Create(wi, versions_to_try, error);
+  if (wi.type == WindowInfo::Type::SDL)
+    context = OpenGLContextSDL::Create(wi, versions_to_try, error);
 #endif
 
   if (!context)

@@ -20,6 +20,10 @@
 #include "util/metal_layer.h"
 #endif
 
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__ANDROID__)
+#include <SDL3/SDL_vulkan.h>
+#endif
+
 Log_SetChannel(VulkanDevice);
 
 static_assert(VulkanSwapChain::NUM_SEMAPHORES == (VulkanDevice::NUM_COMMAND_BUFFERS + 1));
@@ -190,6 +194,20 @@ VkSurfaceKHR VulkanSwapChain::CreateVulkanSurface(VkInstance instance, VkPhysica
     if (res != VK_SUCCESS)
     {
       LOG_VULKAN_ERROR(res, "vkCreateWaylandSurfaceEXT failed: ");
+      return VK_NULL_HANDLE;
+    }
+
+    return surface;
+  }
+#endif
+
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__ANDROID__)
+  if (wi->type == WindowInfo::Type::SDL)
+  {
+    VkSurfaceKHR surface;
+    if (!SDL_Vulkan_CreateSurface(static_cast<SDL_Window*>(wi->window_handle), instance, nullptr, &surface))
+    {
+      ERROR_LOG("SDL_Vulkan_CreateSurface() failed: {}", SDL_GetError());
       return VK_NULL_HANDLE;
     }
 
