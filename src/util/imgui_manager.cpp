@@ -79,6 +79,7 @@ static void DestroySoftwareCursorTextures();
 static void DrawSoftwareCursor(const SoftwareCursor& sc, const std::pair<float, float>& pos);
 
 static float s_global_prescale = 1.0f; // before window scale
+static constexpr float BASE_SCALE = 2.0f;  // OSD scale 100% draws at twice the original size
 static float s_global_scale = 1.0f;
 
 static std::string s_font_path;
@@ -219,7 +220,7 @@ bool ImGuiManager::Initialize(float global_scale, bool show_osd_messages, Error*
   }
 
   s_global_prescale = global_scale;
-  s_global_scale = std::max(g_gpu_device->GetWindowScale() * global_scale, 1.0f);
+  s_global_scale = std::max(g_gpu_device->GetWindowScale() * global_scale * BASE_SCALE, 1.0f);
   s_scale_changed = false;
   s_show_osd_messages = show_osd_messages;
 
@@ -306,7 +307,7 @@ void ImGuiManager::RequestScaleUpdate()
 void ImGuiManager::UpdateScale()
 {
   const float window_scale = g_gpu_device ? g_gpu_device->GetWindowScale() : 1.0f;
-  const float scale = std::max(window_scale * s_global_prescale, 1.0f);
+  const float scale = std::max(window_scale * s_global_prescale * BASE_SCALE, 1.0f);
 
   if ((!HasFullscreenFonts() || !ImGuiFullscreen::UpdateLayoutScale()) && scale == s_global_scale)
     return;
@@ -392,8 +393,8 @@ void ImGuiManager::SetStyle()
   colors[ImGuiCol_TabUnfocusedActive] = ImVec4(0.11f, 0.15f, 0.17f, 1.00f);
   colors[ImGuiCol_PlotLines] = ImVec4(0.61f, 0.61f, 0.61f, 1.00f);
   colors[ImGuiCol_PlotLinesHovered] = ImVec4(1.00f, 0.43f, 0.35f, 1.00f);
-  colors[ImGuiCol_PlotHistogram] = ImVec4(0.90f, 0.70f, 0.00f, 1.00f);
-  colors[ImGuiCol_PlotHistogramHovered] = ImVec4(1.00f, 0.60f, 0.00f, 1.00f);
+  colors[ImGuiCol_PlotHistogram] = ImVec4(0.388f, 0.643f, 1.00f, 1.00f);
+  colors[ImGuiCol_PlotHistogramHovered] = ImVec4(0.388f, 0.643f, 1.00f, 1.00f);
   colors[ImGuiCol_TextSelectedBg] = ImVec4(0.26f, 0.59f, 0.98f, 0.35f);
   colors[ImGuiCol_DragDropTarget] = ImVec4(1.00f, 1.00f, 0.00f, 0.90f);
   colors[ImGuiCol_NavHighlight] = ImVec4(0.26f, 0.59f, 0.98f, 1.00f);
