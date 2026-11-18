@@ -296,6 +296,7 @@ SmallString Host::TranslatePluralToSmallString(const char* context, const char* 
 
 void Host::LoadSettings(SettingsInterface& si, std::unique_lock<std::mutex>& lock)
 {
+  ImGuiManager::SetSwapOKCancel(si.GetBoolValue("Main", "SwapOKCancel", false));
 }
 
 void Host::CheckForSettingsChanges(const Settings& old_settings)

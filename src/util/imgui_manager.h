@@ -35,6 +35,10 @@ void SetGlobalScale(float global_scale);
 /// Changes whether OSD messages are silently dropped.
 void SetShowOSDMessages(bool enable);
 
+/// Swaps the confirm (Cross) and cancel (Circle) buttons in the menus.
+void SetSwapOKCancel(bool enable);
+bool IsSwapOKCancelEnabled();
+
 /// Initializes ImGui, creates fonts, etc.
 bool Initialize(float global_scale, bool show_osd_messages, Error* error);
 

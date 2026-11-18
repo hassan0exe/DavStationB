@@ -18,6 +18,7 @@
 class Error;
 
 class GPU_SW_Backend;
+class GPU_HW_ShaderGen;
 struct GPUBackendCommand;
 struct GPUBackendDrawCommand;
 
@@ -150,6 +151,15 @@ private:
 
   bool CompilePipelines(Error* error);
   void DestroyPipelines();
+
+  static std::span<const GPUPipeline::VertexAttribute> GetBatchVertexAttributes(bool textured, bool uv_limits);
+  GPUShader* GetBatchVertexShader(bool textured, bool palette, bool sprite);
+  GPUShader* GetBatchFragmentShader(u8 depth_test, u8 render_mode, u8 transparency_mode, u8 texture_mode,
+                                    u8 check_mask, u8 dithering, u8 interlacing);
+  GPUPipeline* GetBatchPipeline(u8 depth_test, u8 transparency_mode, u8 render_mode, u8 texture_mode, u8 dithering,
+                                u8 interlacing, u8 check_mask);
+  GPUPipeline* CompileBatchPipeline(u8 depth_test, u8 transparency_mode, u8 render_mode, u8 texture_mode,
+                                    u8 dithering, u8 interlacing, u8 check_mask);
 
   void LoadVertices();
 
@@ -329,4 +339,17 @@ private:
 
   // [depth_test][transparency_mode][render_mode][texture_mode][dithering][interlacing][check_mask]
   DimensionalArray<std::unique_ptr<GPUPipeline>, 2, 2, 2, NUM_TEXTURE_MODES, 5, 5, 2> m_batch_pipelines{};
+
+  // Batch shaders/pipelines are built on first use. These hold what CompilePipelines() worked out for them.
+  // [textured][palette][sprite]
+  DimensionalArray<std::unique_ptr<GPUShader>, 2, 2, 2> m_batch_vertex_shaders{};
+  // [depth_test][render_mode][transparency_mode][texture_mode][check_mask][dithering][interlacing]
+  DimensionalArray<std::unique_ptr<GPUShader>, 2, 2, 2, NUM_TEXTURE_MODES, 5, 5, 2> m_batch_fragment_shaders{};
+  std::unique_ptr<GPU_HW_ShaderGen> m_batch_shadergen;
+  GPUTexture::Format m_batch_depth_buffer_format = GPUTexture::Format::Unknown;
+  bool m_batch_per_sample_shading = false;
+  bool m_batch_force_round_texcoords = false;
+  bool m_batch_needs_rov_depth = false;
+  bool m_batch_needs_real_depth_buffer = false;
+  bool m_batch_needs_feedback_loop = false;
 };

@@ -700,6 +700,10 @@ void FullscreenUI::OpenPauseMenu()
   QueueResetFocus(FocusResetType::ViewChanged);
   ForceKeyNavEnabled();
   FixStateIfPaused();
+
+  // Pipelines are built as games need them. Save them here, the process may be killed instead of shut down.
+  if (g_gpu_device)
+    g_gpu_device->SavePipelineCache();
 }
 
 void FullscreenUI::FixStateIfPaused()
@@ -3100,6 +3104,9 @@ void FullscreenUI::DrawInterfaceSettingsPage()
   DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MOUSE, "Double-Click Toggles Fullscreen"),
                     FSUI_CSTR("Switches between full screen and windowed when the window is double-clicked."), "Main",
                     "DoubleClickTogglesFullscreen", true);
+  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_GAMEPAD, "Swap OK/Cancel"),
+                    FSUI_CSTR("Swaps the confirm and cancel/back buttons in the menus."), "Main", "SwapOKCancel",
+                    false);
   DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MOUSE_POINTER, "Hide Cursor In Fullscreen"),
                     FSUI_CSTR("Hides the mouse pointer/cursor when the emulator is in fullscreen mode."), "Main",
                     "HideCursorInFullscreen", true);

@@ -118,6 +118,7 @@ static std::deque<OSDMessage> s_osd_posted_messages;
 static std::mutex s_osd_messages_lock;
 static bool s_show_osd_messages = true;
 static bool s_scale_changed = false;
+static bool s_swap_ok_cancel = false;
 
 static std::array<ImGuiManager::SoftwareCursor, InputManager::MAX_SOFTWARE_CURSORS> s_software_cursors = {};
 } // namespace ImGuiManager
@@ -211,6 +212,26 @@ void ImGuiManager::SetShowOSDMessages(bool enable)
   s_show_osd_messages = enable;
   if (!enable)
     Host::ClearOSDMessages();
+}
+
+void ImGuiManager::SetSwapOKCancel(bool enable)
+{
+  if (s_swap_ok_cancel == enable)
+    return;
+
+  s_swap_ok_cancel = enable;
+
+  // The button that toggled this may still be held. Release both so neither gets stuck down after the swap.
+  if (ImGui::GetCurrentContext())
+  {
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_GamepadFaceDown, false);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_GamepadFaceRight, false);
+  }
+}
+
+bool ImGuiManager::IsSwapOKCancelEnabled()
+{
+  return s_swap_ok_cancel;
 }
 
 bool ImGuiManager::Initialize(float global_scale, bool show_osd_messages, Error* error)
@@ -1078,8 +1099,16 @@ bool ImGuiManager::ProcessGenericInputEvent(GenericInputBinding key, float value
   if (static_cast<u32>(key) >= std::size(key_map) || key_map[static_cast<u32>(key)] == ImGuiKey_None)
     return false;
 
-  ImGui::GetIO().AddKeyAnalogEvent(key_map[static_cast<u32>(key)], (value > 0.0f), value);
-  return s_imgui_wants_keyboard.load(std::memory_order_acquire);
+  ImGuiKey imkey = key_map[static_cast<u32>(key)];
+  if (s_swap_ok_cancel)
+  {
+    if (key == GenericInputBinding::Circle)
+      imkey = ImGuiKey_GamepadFaceDown;
+    else if (key == GenericInputBinding::Cross)
+      imkey = ImGuiKey_GamepadFaceRight;
+  }
+
+  ImGui::GetIO().AddKeyAnalogEvent(imkey, (value > 0.0f), value);  return s_imgui_wants_keyboard.load(std::memory_order_acquire);
 }
 
 void ImGuiManager::CreateSoftwareCursorTextures()

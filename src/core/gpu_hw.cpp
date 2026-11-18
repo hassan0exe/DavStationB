@@ -981,148 +981,33 @@ bool GPU_HW::CompilePipelines(Error* error)
   INFO_LOG("Using feedback loops: {}", needs_feedback_loop ? "YES" : "NO");
 
   // Start generating shaders.
-  GPU_HW_ShaderGen shadergen(g_gpu_device->GetRenderAPI(), m_resolution_scale, m_multisamples, per_sample_shading,
-                             m_true_color, (m_resolution_scale > 1 && g_settings.gpu_scaled_dithering),
-                             m_write_mask_as_depth, ShouldDisableColorPerspective(), m_supports_dual_source_blend,
-                             m_supports_framebuffer_fetch, g_settings.gpu_true_color && g_settings.gpu_debanding);
+  // Batch shaders and pipelines are not built here. GetBatchPipeline() builds each one the first time a draw needs it,
+  // so a settings change only has to rebuild the small fixed set below.
+  m_batch_shadergen.reset(new GPU_HW_ShaderGen(
+    g_gpu_device->GetRenderAPI(), m_resolution_scale, m_multisamples, per_sample_shading, m_true_color,
+    (m_resolution_scale > 1 && g_settings.gpu_scaled_dithering), m_write_mask_as_depth, ShouldDisableColorPerspective(),
+    m_supports_dual_source_blend, m_supports_framebuffer_fetch, g_settings.gpu_true_color && g_settings.gpu_debanding));
+  m_batch_depth_buffer_format = depth_buffer_format;
+  m_batch_per_sample_shading = per_sample_shading;
+  m_batch_force_round_texcoords = force_round_texcoords;
+  m_batch_needs_rov_depth = needs_rov_depth;
+  m_batch_needs_real_depth_buffer = needs_real_depth_buffer;
+  m_batch_needs_feedback_loop = needs_feedback_loop;
+  GPU_HW_ShaderGen& shadergen = *m_batch_shadergen;
 
-  const u32 active_texture_modes =
-    m_allow_sprite_mode ? NUM_TEXTURE_MODES :
-                          (NUM_TEXTURE_MODES - (NUM_TEXTURE_MODES - static_cast<u32>(BatchTextureMode::SpriteStart)));
   const u32 total_pipelines =
-    (m_allow_sprite_mode ? 5 : 3) +                                                    // vertex shaders
-    (active_texture_modes * 5 * 9 * 2 * 2 * 2 * (1 + BoolToUInt32(needs_rov_depth))) + // fragment shaders
-    ((m_pgxp_depth_buffer ? 2 : 1) * 5 * 5 * active_texture_modes * 2 * 2 * 2) +       // batch pipelines
-    ((m_wireframe_mode != GPUWireframeMode::Disabled) ? 1 : 0) +                       // wireframe
-    1 +                                                                                // fullscreen quad VS
-    (2 * 2) +                                                                          // vram fill
-    (1 + BoolToUInt32(m_write_mask_as_depth)) +                                        // vram copy
-    (1 + BoolToUInt32(m_write_mask_as_depth)) +                                        // vram write
-    1 +                                                                                // vram write replacement
-    (m_write_mask_as_depth ? 1 : 0) +                                                  // mask -> depth
-    1 +                                                                                // vram read
-    2 +                                                                                // extract/display
-    ((m_downsample_mode != GPUDownsampleMode::Disabled) ? 1 : 0);                      // downsample
+    ((m_wireframe_mode != GPUWireframeMode::Disabled) ? 1 : 0) + // wireframe
+    1 +                                                          // fullscreen quad VS
+    (2 * 2) +                                                    // vram fill
+    (1 + BoolToUInt32(m_write_mask_as_depth)) +                  // vram copy
+    (1 + BoolToUInt32(m_write_mask_as_depth)) +                  // vram write
+    1 +                                                          // vram write replacement
+    (m_write_mask_as_depth ? 1 : 0) +                            // mask -> depth
+    1 +                                                          // vram read
+    2 +                                                          // extract/display
+    ((m_downsample_mode != GPUDownsampleMode::Disabled) ? 1 : 0); // downsample
 
   ShaderCompileProgressTracker progress("Compiling Pipelines", total_pipelines);
-
-  // vertex shaders - [textured/palette/sprite]
-  // fragment shaders - [depth_test][render_mode][transparency_mode][texture_mode][check_mask][dithering][interlacing]
-  static constexpr auto destroy_shader = [](std::unique_ptr<GPUShader>& s) { s.reset(); };
-  DimensionalArray<std::unique_ptr<GPUShader>, 2, 2, 2> batch_vertex_shaders{};
-  DimensionalArray<std::unique_ptr<GPUShader>, 2, 2, 2, NUM_TEXTURE_MODES, 5, 5, 2> batch_fragment_shaders{};
-  ScopedGuard batch_shader_guard([&batch_vertex_shaders, &batch_fragment_shaders]() {
-    batch_vertex_shaders.enumerate(destroy_shader);
-    batch_fragment_shaders.enumerate(destroy_shader);
-  });
-
-  for (u8 textured = 0; textured < 2; textured++)
-  {
-    for (u8 palette = 0; palette < (textured ? 2 : 1); palette++)
-    {
-      for (u8 sprite = 0; sprite < (textured ? 2 : 1); sprite++)
-      {
-        const bool uv_limits = ShouldClampUVs(sprite ? m_sprite_texture_filtering : m_texture_filtering);
-        const std::string vs = shadergen.GenerateBatchVertexShader(
-          textured != 0, palette != 0, uv_limits, !sprite && force_round_texcoords, m_pgxp_depth_buffer);
-        if (!(batch_vertex_shaders[textured][palette][sprite] =
-                g_gpu_device->CreateShader(GPUShaderStage::Vertex, shadergen.GetLanguage(), vs, error)))
-        {
-          return false;
-        }
-
-        progress.Increment();
-      }
-    }
-  }
-
-  for (u8 depth_test = 0; depth_test < 2; depth_test++)
-  {
-    if (depth_test && !needs_rov_depth)
-    {
-      // Don't need to do depth testing in the shader.
-      continue;
-    }
-
-    for (u8 render_mode = 0; render_mode < 5; render_mode++)
-    {
-      for (u8 transparency_mode = 0; transparency_mode < 5; transparency_mode++)
-      {
-        if (
-          // Can't generate shader blending.
-          ((render_mode == static_cast<u8>(BatchRenderMode::ShaderBlend) && !m_allow_shader_blend) ||
-           (render_mode != static_cast<u8>(BatchRenderMode::ShaderBlend) &&
-            transparency_mode != static_cast<u8>(GPUTransparencyMode::Disabled))) ||
-          // Don't need multipass shaders if we're preferring shader blend or have (free) FBFetch.
-          ((m_supports_framebuffer_fetch || m_prefer_shader_blend) &&
-           (render_mode == static_cast<u8>(BatchRenderMode::OnlyOpaque) ||
-            render_mode == static_cast<u8>(BatchRenderMode::OnlyTransparent))) ||
-          // If using ROV depth, we only draw with shader blending.
-          (needs_rov_depth && render_mode != static_cast<u8>(BatchRenderMode::ShaderBlend)))
-        {
-          progress.Increment(active_texture_modes * 2 * 2 * 2);
-          continue;
-        }
-
-        for (u8 texture_mode = 0; texture_mode < active_texture_modes; texture_mode++)
-        {
-          for (u8 check_mask = 0; check_mask < 2; check_mask++)
-          {
-            if (check_mask && render_mode != static_cast<u8>(BatchRenderMode::ShaderBlend))
-            {
-              // mask bit testing is only valid with shader blending.
-              progress.Increment(2 * 2);
-              continue;
-            }
-
-            for (u8 dithering = 0; dithering < 2; dithering++)
-            {
-              for (u8 interlacing = 0; interlacing < 2; interlacing++)
-              {
-                const bool sprite = (static_cast<BatchTextureMode>(texture_mode) >= BatchTextureMode::SpriteStart);
-                const bool uv_limits = ShouldClampUVs(sprite ? m_sprite_texture_filtering : m_texture_filtering);
-                const BatchTextureMode shader_texmode = static_cast<BatchTextureMode>(
-                  texture_mode - (sprite ? static_cast<u8>(BatchTextureMode::SpriteStart) : 0));
-                const bool use_rov =
-                  (render_mode == static_cast<u8>(BatchRenderMode::ShaderBlend) && m_use_rov_for_shader_blend);
-                const std::string fs = shadergen.GenerateBatchFragmentShader(
-                  static_cast<BatchRenderMode>(render_mode), static_cast<GPUTransparencyMode>(transparency_mode),
-                  shader_texmode, sprite ? m_sprite_texture_filtering : m_texture_filtering, uv_limits,
-                  !sprite && force_round_texcoords, ConvertToBoolUnchecked(dithering),
-                  ConvertToBoolUnchecked(interlacing), ConvertToBoolUnchecked(check_mask), use_rov, needs_rov_depth,
-                  (depth_test != 0));
-
-                if (!(batch_fragment_shaders[depth_test][render_mode][transparency_mode][texture_mode][check_mask]
-                                            [dithering][interlacing] = g_gpu_device->CreateShader(
-                                              GPUShaderStage::Fragment, shadergen.GetLanguage(), fs, error)))
-                {
-                  return false;
-                }
-
-                progress.Increment();
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
-  static constexpr GPUPipeline::VertexAttribute vertex_attributes[] = {
-    GPUPipeline::VertexAttribute::Make(0, GPUPipeline::VertexAttribute::Semantic::Position, 0,
-                                       GPUPipeline::VertexAttribute::Type::Float, 4, OFFSETOF(BatchVertex, x)),
-    GPUPipeline::VertexAttribute::Make(1, GPUPipeline::VertexAttribute::Semantic::Color, 0,
-                                       GPUPipeline::VertexAttribute::Type::UNorm8, 4, OFFSETOF(BatchVertex, color)),
-    GPUPipeline::VertexAttribute::Make(2, GPUPipeline::VertexAttribute::Semantic::TexCoord, 0,
-                                       GPUPipeline::VertexAttribute::Type::UInt32, 1, OFFSETOF(BatchVertex, u)),
-    GPUPipeline::VertexAttribute::Make(3, GPUPipeline::VertexAttribute::Semantic::TexCoord, 1,
-                                       GPUPipeline::VertexAttribute::Type::UInt32, 1, OFFSETOF(BatchVertex, texpage)),
-    GPUPipeline::VertexAttribute::Make(4, GPUPipeline::VertexAttribute::Semantic::TexCoord, 2,
-                                       GPUPipeline::VertexAttribute::Type::UNorm8, 4, OFFSETOF(BatchVertex, uv_limits)),
-  };
-  static constexpr u32 NUM_BATCH_VERTEX_ATTRIBUTES = 2;
-  static constexpr u32 NUM_BATCH_TEXTURED_VERTEX_ATTRIBUTES = 4;
-  static constexpr u32 NUM_BATCH_TEXTURED_LIMITS_VERTEX_ATTRIBUTES = 5;
 
   GPUPipeline::GraphicsConfig plconfig = {};
   plconfig.layout = GPUPipeline::Layout::SingleTextureAndUBO;
@@ -1133,158 +1018,6 @@ bool GPU_HW::CompilePipelines(Error* error)
   plconfig.samples = m_multisamples;
   plconfig.per_sample_shading = per_sample_shading;
   plconfig.depth = GPUPipeline::DepthState::GetNoTestsState();
-
-  // [depth_test][transparency_mode][render_mode][texture_mode][dithering][interlacing][check_mask]
-  for (u8 depth_test = 0; depth_test < 2; depth_test++)
-  {
-    if (depth_test && !m_pgxp_depth_buffer)
-    {
-      // Not used.
-      continue;
-    }
-
-    for (u8 transparency_mode = 0; transparency_mode < 5; transparency_mode++)
-    {
-      for (u8 render_mode = 0; render_mode < 5; render_mode++)
-      {
-        if (
-          // Can't generate shader blending.
-          (render_mode == static_cast<u8>(BatchRenderMode::ShaderBlend) && !m_allow_shader_blend) ||
-          // Don't need multipass shaders.
-          ((m_supports_framebuffer_fetch || m_prefer_shader_blend) &&
-           (render_mode == static_cast<u8>(BatchRenderMode::OnlyOpaque) ||
-            render_mode == static_cast<u8>(BatchRenderMode::OnlyTransparent))) ||
-          // If using ROV depth, we only draw with shader blending.
-          (needs_rov_depth && render_mode != static_cast<u8>(BatchRenderMode::ShaderBlend)))
-        {
-          progress.Increment(9 * 2 * 2 * 2);
-          continue;
-        }
-
-        for (u8 texture_mode = 0; texture_mode < active_texture_modes; texture_mode++)
-        {
-          for (u8 dithering = 0; dithering < 2; dithering++)
-          {
-            for (u8 interlacing = 0; interlacing < 2; interlacing++)
-            {
-              for (u8 check_mask = 0; check_mask < 2; check_mask++)
-              {
-                const bool textured = (static_cast<BatchTextureMode>(texture_mode) != BatchTextureMode::Disabled);
-                const bool palette =
-                  (static_cast<BatchTextureMode>(texture_mode) == BatchTextureMode::Palette4Bit ||
-                   static_cast<BatchTextureMode>(texture_mode) == BatchTextureMode::Palette8Bit ||
-                   static_cast<BatchTextureMode>(texture_mode) == BatchTextureMode::SpritePalette4Bit ||
-                   static_cast<BatchTextureMode>(texture_mode) == BatchTextureMode::SpritePalette8Bit);
-                const bool sprite = (static_cast<BatchTextureMode>(texture_mode) >= BatchTextureMode::SpriteStart);
-                const bool uv_limits = ShouldClampUVs(sprite ? m_sprite_texture_filtering : m_texture_filtering);
-                const bool use_shader_blending = (render_mode == static_cast<u8>(BatchRenderMode::ShaderBlend));
-                const bool use_rov = (use_shader_blending && m_use_rov_for_shader_blend);
-                plconfig.input_layout.vertex_attributes =
-                  textured ?
-                    (uv_limits ? std::span<const GPUPipeline::VertexAttribute>(
-                                   vertex_attributes, NUM_BATCH_TEXTURED_LIMITS_VERTEX_ATTRIBUTES) :
-                                 std::span<const GPUPipeline::VertexAttribute>(vertex_attributes,
-                                                                               NUM_BATCH_TEXTURED_VERTEX_ATTRIBUTES)) :
-                    std::span<const GPUPipeline::VertexAttribute>(vertex_attributes, NUM_BATCH_VERTEX_ATTRIBUTES);
-
-                plconfig.vertex_shader =
-                  batch_vertex_shaders[BoolToUInt8(textured)][BoolToUInt8(palette)][BoolToUInt8(sprite)].get();
-                plconfig.fragment_shader =
-                  batch_fragment_shaders[BoolToUInt8(depth_test && needs_rov_depth)][render_mode]
-                                        [use_shader_blending ? transparency_mode :
-                                                               static_cast<u8>(GPUTransparencyMode::Disabled)]
-                                        [texture_mode][use_shader_blending ? check_mask : 0][dithering][interlacing]
-                                          .get();
-                Assert(plconfig.vertex_shader && plconfig.fragment_shader);
-
-                if (needs_real_depth_buffer)
-                {
-                  plconfig.depth.depth_test =
-                    m_pgxp_depth_buffer ?
-                      (depth_test ? GPUPipeline::DepthFunc::LessEqual : GPUPipeline::DepthFunc::Always) :
-                      (check_mask ? GPUPipeline::DepthFunc::GreaterEqual : GPUPipeline::DepthFunc::Always);
-
-                  // Don't write for transparent, but still test.
-                  plconfig.depth.depth_write =
-                    !m_pgxp_depth_buffer ||
-                    (depth_test && transparency_mode == static_cast<u8>(GPUTransparencyMode::Disabled));
-                }
-
-                plconfig.SetTargetFormats(use_rov ? GPUTexture::Format::Unknown : VRAM_RT_FORMAT,
-                                          needs_rov_depth ? GPUTexture::Format::Unknown : depth_buffer_format);
-                plconfig.color_formats[1] = needs_rov_depth ? VRAM_DS_COLOR_FORMAT : GPUTexture::Format::Unknown;
-                plconfig.render_pass_flags =
-                  use_rov ? GPUPipeline::BindRenderTargetsAsImages :
-                            (needs_feedback_loop ? GPUPipeline::ColorFeedbackLoop : GPUPipeline::NoRenderPassFlags);
-
-                plconfig.blend = GPUPipeline::BlendState::GetNoBlendingState();
-
-                if (use_rov)
-                {
-                  plconfig.blend.write_mask = 0;
-                }
-                else if (!use_shader_blending &&
-                         ((static_cast<GPUTransparencyMode>(transparency_mode) != GPUTransparencyMode::Disabled &&
-                           (static_cast<BatchRenderMode>(render_mode) != BatchRenderMode::TransparencyDisabled &&
-                            static_cast<BatchRenderMode>(render_mode) != BatchRenderMode::OnlyOpaque)) ||
-                          (textured &&
-                           IsBlendedTextureFiltering(sprite ? m_sprite_texture_filtering : m_texture_filtering))))
-                {
-                  plconfig.blend.enable = true;
-                  plconfig.blend.src_alpha_blend = GPUPipeline::BlendFunc::One;
-                  plconfig.blend.dst_alpha_blend = GPUPipeline::BlendFunc::Zero;
-                  plconfig.blend.alpha_blend_op = GPUPipeline::BlendOp::Add;
-
-                  if (m_supports_dual_source_blend)
-                  {
-                    plconfig.blend.src_blend = GPUPipeline::BlendFunc::One;
-                    plconfig.blend.dst_blend = GPUPipeline::BlendFunc::SrcAlpha1;
-                    plconfig.blend.blend_op =
-                      (static_cast<GPUTransparencyMode>(transparency_mode) ==
-                         GPUTransparencyMode::BackgroundMinusForeground &&
-                       static_cast<BatchRenderMode>(render_mode) != BatchRenderMode::TransparencyDisabled &&
-                       static_cast<BatchRenderMode>(render_mode) != BatchRenderMode::OnlyOpaque) ?
-                        GPUPipeline::BlendOp::ReverseSubtract :
-                        GPUPipeline::BlendOp::Add;
-                  }
-                  else
-                  {
-                    // TODO: This isn't entirely accurate, 127.5 versus 128.
-                    // But if we use fbfetch on Mali, it doesn't matter.
-                    plconfig.blend.src_blend = GPUPipeline::BlendFunc::One;
-                    plconfig.blend.dst_blend = GPUPipeline::BlendFunc::One;
-                    if (static_cast<GPUTransparencyMode>(transparency_mode) ==
-                        GPUTransparencyMode::HalfBackgroundPlusHalfForeground)
-                    {
-                      plconfig.blend.dst_blend = GPUPipeline::BlendFunc::ConstantColor;
-                      plconfig.blend.dst_alpha_blend = GPUPipeline::BlendFunc::ConstantColor;
-                      plconfig.blend.constant = 0x00808080u;
-                    }
-
-                    plconfig.blend.blend_op =
-                      (static_cast<GPUTransparencyMode>(transparency_mode) ==
-                         GPUTransparencyMode::BackgroundMinusForeground &&
-                       static_cast<BatchRenderMode>(render_mode) != BatchRenderMode::TransparencyDisabled &&
-                       static_cast<BatchRenderMode>(render_mode) != BatchRenderMode::OnlyOpaque) ?
-                        GPUPipeline::BlendOp::ReverseSubtract :
-                        GPUPipeline::BlendOp::Add;
-                  }
-                }
-
-                if (!(m_batch_pipelines[depth_test][transparency_mode][render_mode][texture_mode][dithering]
-                                       [interlacing][check_mask] = g_gpu_device->CreatePipeline(plconfig, error)))
-                {
-                  return false;
-                }
-
-                progress.Increment();
-              }
-            }
-          }
-        }
-      }
-    }
-  }
 
   plconfig.SetTargetFormats(VRAM_RT_FORMAT, needs_rov_depth ? GPUTexture::Format::Unknown : depth_buffer_format);
   plconfig.render_pass_flags = needs_feedback_loop ? GPUPipeline::ColorFeedbackLoop : GPUPipeline::NoRenderPassFlags;
@@ -1301,14 +1034,16 @@ bool GPU_HW::CompilePipelines(Error* error)
     GL_OBJECT_NAME(gs, "Batch Wireframe Geometry Shader");
     GL_OBJECT_NAME(fs, "Batch Wireframe Fragment Shader");
 
-    plconfig.input_layout.vertex_attributes =
-      std::span<const GPUPipeline::VertexAttribute>(vertex_attributes, NUM_BATCH_VERTEX_ATTRIBUTES);
+    plconfig.input_layout.vertex_attributes = GetBatchVertexAttributes(false, false);
     plconfig.blend = (m_wireframe_mode == GPUWireframeMode::OverlayWireframe) ?
                        GPUPipeline::BlendState::GetAlphaBlendingState() :
                        GPUPipeline::BlendState::GetNoBlendingState();
     plconfig.blend.write_mask = 0x7;
     plconfig.depth = GPUPipeline::DepthState::GetNoTestsState();
-    plconfig.vertex_shader = batch_vertex_shaders[0][0][0].get();
+    plconfig.vertex_shader = GetBatchVertexShader(false, false, false);
+    if (!plconfig.vertex_shader)
+      return false;
+
     plconfig.geometry_shader = gs.get();
     plconfig.fragment_shader = fs.get();
 
@@ -1323,8 +1058,6 @@ bool GPU_HW::CompilePipelines(Error* error)
 
     progress.Increment();
   }
-
-  batch_shader_guard.Run();
 
   // use a depth of 1, that way writes will reset the depth
   std::unique_ptr<GPUShader> fullscreen_quad_vertex_shader = g_gpu_device->CreateShader(
@@ -1626,6 +1359,212 @@ bool GPU_HW::CompilePipelines(Error* error)
   return true;
 }
 
+std::span<const GPUPipeline::VertexAttribute> GPU_HW::GetBatchVertexAttributes(bool textured, bool uv_limits)
+{
+  static constexpr GPUPipeline::VertexAttribute vertex_attributes[] = {
+    GPUPipeline::VertexAttribute::Make(0, GPUPipeline::VertexAttribute::Semantic::Position, 0,
+                                       GPUPipeline::VertexAttribute::Type::Float, 4, OFFSETOF(BatchVertex, x)),
+    GPUPipeline::VertexAttribute::Make(1, GPUPipeline::VertexAttribute::Semantic::Color, 0,
+                                       GPUPipeline::VertexAttribute::Type::UNorm8, 4, OFFSETOF(BatchVertex, color)),
+    GPUPipeline::VertexAttribute::Make(2, GPUPipeline::VertexAttribute::Semantic::TexCoord, 0,
+                                       GPUPipeline::VertexAttribute::Type::UInt32, 1, OFFSETOF(BatchVertex, u)),
+    GPUPipeline::VertexAttribute::Make(3, GPUPipeline::VertexAttribute::Semantic::TexCoord, 1,
+                                       GPUPipeline::VertexAttribute::Type::UInt32, 1, OFFSETOF(BatchVertex, texpage)),
+    GPUPipeline::VertexAttribute::Make(4, GPUPipeline::VertexAttribute::Semantic::TexCoord, 2,
+                                       GPUPipeline::VertexAttribute::Type::UNorm8, 4, OFFSETOF(BatchVertex, uv_limits)),
+  };
+  static constexpr u32 NUM_BATCH_VERTEX_ATTRIBUTES = 2;
+  static constexpr u32 NUM_BATCH_TEXTURED_VERTEX_ATTRIBUTES = 4;
+  static constexpr u32 NUM_BATCH_TEXTURED_LIMITS_VERTEX_ATTRIBUTES = 5;
+
+  const u32 count = textured ? (uv_limits ? NUM_BATCH_TEXTURED_LIMITS_VERTEX_ATTRIBUTES :
+                                            NUM_BATCH_TEXTURED_VERTEX_ATTRIBUTES) :
+                               NUM_BATCH_VERTEX_ATTRIBUTES;
+  return std::span<const GPUPipeline::VertexAttribute>(vertex_attributes, count);
+}
+
+GPUShader* GPU_HW::GetBatchVertexShader(bool textured, bool palette, bool sprite)
+{
+  std::unique_ptr<GPUShader>& vs =
+    m_batch_vertex_shaders[BoolToUInt8(textured)][BoolToUInt8(palette)][BoolToUInt8(sprite)];
+  if (vs)
+    return vs.get();
+
+  const bool uv_limits = ShouldClampUVs(sprite ? m_sprite_texture_filtering : m_texture_filtering);
+  const std::string source = m_batch_shadergen->GenerateBatchVertexShader(
+    textured, palette, uv_limits, !sprite && m_batch_force_round_texcoords, m_pgxp_depth_buffer);
+
+  Error error;
+  if (!(vs = g_gpu_device->CreateShader(GPUShaderStage::Vertex, m_batch_shadergen->GetLanguage(), source, &error)))
+    ERROR_LOG("Failed to compile batch vertex shader: {}", error.GetDescription());
+
+  return vs.get();
+}
+
+GPUShader* GPU_HW::GetBatchFragmentShader(u8 depth_test, u8 render_mode, u8 transparency_mode, u8 texture_mode,
+                                          u8 check_mask, u8 dithering, u8 interlacing)
+{
+  std::unique_ptr<GPUShader>& fs =
+    m_batch_fragment_shaders[depth_test][render_mode][transparency_mode][texture_mode][check_mask][dithering]
+                            [interlacing];
+  if (fs)
+    return fs.get();
+
+  const bool sprite = (static_cast<BatchTextureMode>(texture_mode) >= BatchTextureMode::SpriteStart);
+  const bool uv_limits = ShouldClampUVs(sprite ? m_sprite_texture_filtering : m_texture_filtering);
+  const BatchTextureMode shader_texmode =
+    static_cast<BatchTextureMode>(texture_mode - (sprite ? static_cast<u8>(BatchTextureMode::SpriteStart) : 0));
+  const bool use_rov = (render_mode == static_cast<u8>(BatchRenderMode::ShaderBlend) && m_use_rov_for_shader_blend);
+  const std::string source = m_batch_shadergen->GenerateBatchFragmentShader(
+    static_cast<BatchRenderMode>(render_mode), static_cast<GPUTransparencyMode>(transparency_mode), shader_texmode,
+    sprite ? m_sprite_texture_filtering : m_texture_filtering, uv_limits, !sprite && m_batch_force_round_texcoords,
+    ConvertToBoolUnchecked(dithering), ConvertToBoolUnchecked(interlacing), ConvertToBoolUnchecked(check_mask), use_rov,
+    m_batch_needs_rov_depth, (depth_test != 0));
+
+  Error error;
+  if (!(fs = g_gpu_device->CreateShader(GPUShaderStage::Fragment, m_batch_shadergen->GetLanguage(), source, &error)))
+    ERROR_LOG("Failed to compile batch fragment shader: {}", error.GetDescription());
+
+  return fs.get();
+}
+
+GPUPipeline* GPU_HW::GetBatchPipeline(u8 depth_test, u8 transparency_mode, u8 render_mode, u8 texture_mode,
+                                      u8 dithering, u8 interlacing, u8 check_mask)
+{
+  GPUPipeline* const pipeline =
+    m_batch_pipelines[depth_test][transparency_mode][render_mode][texture_mode][dithering][interlacing][check_mask]
+      .get();
+  if (pipeline) [[likely]]
+    return pipeline;
+
+  return CompileBatchPipeline(depth_test, transparency_mode, render_mode, texture_mode, dithering, interlacing,
+                              check_mask);
+}
+
+GPUPipeline* GPU_HW::CompileBatchPipeline(u8 depth_test, u8 transparency_mode, u8 render_mode, u8 texture_mode,
+                                          u8 dithering, u8 interlacing, u8 check_mask)
+{
+  // Same combinations CompilePipelines() used to skip, these are never drawn with.
+  if ((depth_test && !m_pgxp_depth_buffer) ||
+      (render_mode == static_cast<u8>(BatchRenderMode::ShaderBlend) && !m_allow_shader_blend) ||
+      ((m_supports_framebuffer_fetch || m_prefer_shader_blend) &&
+       (render_mode == static_cast<u8>(BatchRenderMode::OnlyOpaque) ||
+        render_mode == static_cast<u8>(BatchRenderMode::OnlyTransparent))) ||
+      (m_batch_needs_rov_depth && render_mode != static_cast<u8>(BatchRenderMode::ShaderBlend)))
+  {
+    ERROR_LOG("Unexpected batch pipeline request: depth_test={} transparency={} render={} texture={}", depth_test,
+              transparency_mode, render_mode, texture_mode);
+    return nullptr;
+  }
+
+  const Common::Timer timer;
+
+  const bool textured = (static_cast<BatchTextureMode>(texture_mode) != BatchTextureMode::Disabled);
+  const bool palette = (static_cast<BatchTextureMode>(texture_mode) == BatchTextureMode::Palette4Bit ||
+                        static_cast<BatchTextureMode>(texture_mode) == BatchTextureMode::Palette8Bit ||
+                        static_cast<BatchTextureMode>(texture_mode) == BatchTextureMode::SpritePalette4Bit ||
+                        static_cast<BatchTextureMode>(texture_mode) == BatchTextureMode::SpritePalette8Bit);
+  const bool sprite = (static_cast<BatchTextureMode>(texture_mode) >= BatchTextureMode::SpriteStart);
+  const bool uv_limits = ShouldClampUVs(sprite ? m_sprite_texture_filtering : m_texture_filtering);
+  const bool use_shader_blending = (render_mode == static_cast<u8>(BatchRenderMode::ShaderBlend));
+  const bool use_rov = (use_shader_blending && m_use_rov_for_shader_blend);
+
+  GPUPipeline::GraphicsConfig plconfig = {};
+  plconfig.layout = GPUPipeline::Layout::SingleTextureAndUBO;
+  plconfig.input_layout.vertex_stride = sizeof(BatchVertex);
+  plconfig.input_layout.vertex_attributes = GetBatchVertexAttributes(textured, uv_limits);
+  plconfig.rasterization = GPUPipeline::RasterizationState::GetNoCullState();
+  plconfig.primitive = GPUPipeline::Primitive::Triangles;
+  plconfig.geometry_shader = nullptr;
+  plconfig.samples = m_multisamples;
+  plconfig.per_sample_shading = m_batch_per_sample_shading;
+  plconfig.depth = GPUPipeline::DepthState::GetNoTestsState();
+
+  plconfig.vertex_shader = GetBatchVertexShader(textured, palette, sprite);
+  plconfig.fragment_shader = GetBatchFragmentShader(
+    BoolToUInt8(depth_test && m_batch_needs_rov_depth), render_mode,
+    use_shader_blending ? transparency_mode : static_cast<u8>(GPUTransparencyMode::Disabled), texture_mode,
+    use_shader_blending ? check_mask : 0, dithering, interlacing);
+  if (!plconfig.vertex_shader || !plconfig.fragment_shader)
+    return nullptr;
+
+  if (m_batch_needs_real_depth_buffer)
+  {
+    plconfig.depth.depth_test =
+      m_pgxp_depth_buffer ? (depth_test ? GPUPipeline::DepthFunc::LessEqual : GPUPipeline::DepthFunc::Always) :
+                            (check_mask ? GPUPipeline::DepthFunc::GreaterEqual : GPUPipeline::DepthFunc::Always);
+
+    // Don't write for transparent, but still test.
+    plconfig.depth.depth_write =
+      !m_pgxp_depth_buffer || (depth_test && transparency_mode == static_cast<u8>(GPUTransparencyMode::Disabled));
+  }
+
+  plconfig.SetTargetFormats(use_rov ? GPUTexture::Format::Unknown : VRAM_RT_FORMAT,
+                            m_batch_needs_rov_depth ? GPUTexture::Format::Unknown : m_batch_depth_buffer_format);
+  plconfig.color_formats[1] = m_batch_needs_rov_depth ? VRAM_DS_COLOR_FORMAT : GPUTexture::Format::Unknown;
+  plconfig.render_pass_flags =
+    use_rov ? GPUPipeline::BindRenderTargetsAsImages :
+              (m_batch_needs_feedback_loop ? GPUPipeline::ColorFeedbackLoop : GPUPipeline::NoRenderPassFlags);
+
+  plconfig.blend = GPUPipeline::BlendState::GetNoBlendingState();
+
+  if (use_rov)
+  {
+    plconfig.blend.write_mask = 0;
+  }
+  else if (!use_shader_blending &&
+           ((static_cast<GPUTransparencyMode>(transparency_mode) != GPUTransparencyMode::Disabled &&
+             (static_cast<BatchRenderMode>(render_mode) != BatchRenderMode::TransparencyDisabled &&
+              static_cast<BatchRenderMode>(render_mode) != BatchRenderMode::OnlyOpaque)) ||
+            (textured && IsBlendedTextureFiltering(sprite ? m_sprite_texture_filtering : m_texture_filtering))))
+  {
+    plconfig.blend.enable = true;
+    plconfig.blend.src_alpha_blend = GPUPipeline::BlendFunc::One;
+    plconfig.blend.dst_alpha_blend = GPUPipeline::BlendFunc::Zero;
+    plconfig.blend.alpha_blend_op = GPUPipeline::BlendOp::Add;
+
+    const bool reverse_subtract =
+      (static_cast<GPUTransparencyMode>(transparency_mode) == GPUTransparencyMode::BackgroundMinusForeground &&
+       static_cast<BatchRenderMode>(render_mode) != BatchRenderMode::TransparencyDisabled &&
+       static_cast<BatchRenderMode>(render_mode) != BatchRenderMode::OnlyOpaque);
+
+    if (m_supports_dual_source_blend)
+    {
+      plconfig.blend.src_blend = GPUPipeline::BlendFunc::One;
+      plconfig.blend.dst_blend = GPUPipeline::BlendFunc::SrcAlpha1;
+      plconfig.blend.blend_op = reverse_subtract ? GPUPipeline::BlendOp::ReverseSubtract : GPUPipeline::BlendOp::Add;
+    }
+    else
+    {
+      // TODO: This isn't entirely accurate, 127.5 versus 128.
+      // But if we use fbfetch on Mali, it doesn't matter.
+      plconfig.blend.src_blend = GPUPipeline::BlendFunc::One;
+      plconfig.blend.dst_blend = GPUPipeline::BlendFunc::One;
+      if (static_cast<GPUTransparencyMode>(transparency_mode) == GPUTransparencyMode::HalfBackgroundPlusHalfForeground)
+      {
+        plconfig.blend.dst_blend = GPUPipeline::BlendFunc::ConstantColor;
+        plconfig.blend.dst_alpha_blend = GPUPipeline::BlendFunc::ConstantColor;
+        plconfig.blend.constant = 0x00808080u;
+      }
+
+      plconfig.blend.blend_op = reverse_subtract ? GPUPipeline::BlendOp::ReverseSubtract : GPUPipeline::BlendOp::Add;
+    }
+  }
+
+  Error error;
+  std::unique_ptr<GPUPipeline>& pipeline =
+    m_batch_pipelines[depth_test][transparency_mode][render_mode][texture_mode][dithering][interlacing][check_mask];
+  if (!(pipeline = g_gpu_device->CreatePipeline(plconfig, &error)))
+  {
+    ERROR_LOG("Failed to create batch pipeline: {}", error.GetDescription());
+    return nullptr;
+  }
+
+  DEV_LOG("Built batch pipeline (transparency={} render={} texture={}) in {:.2f} ms.", transparency_mode, render_mode,
+          texture_mode, timer.GetTimeMilliseconds());
+  return pipeline.get();
+}
+
 void GPU_HW::DestroyPipelines()
 {
   static constexpr auto destroy = [](std::unique_ptr<GPUPipeline>& p) { p.reset(); };
@@ -1633,6 +1572,11 @@ void GPU_HW::DestroyPipelines()
   m_wireframe_pipeline.reset();
 
   m_batch_pipelines.enumerate(destroy);
+
+  static constexpr auto destroy_shader = [](std::unique_ptr<GPUShader>& s) { s.reset(); };
+  m_batch_vertex_shaders.enumerate(destroy_shader);
+  m_batch_fragment_shaders.enumerate(destroy_shader);
+  m_batch_shadergen.reset();
 
   m_vram_fill_pipelines.enumerate(destroy);
 
@@ -1829,8 +1773,13 @@ ALWAYS_INLINE_RELEASE void GPU_HW::DrawBatchVertices(BatchRenderMode render_mode
                              0);
   const u8 depth_test = BoolToUInt8(m_batch.use_depth_buffer);
   const u8 check_mask = BoolToUInt8(m_batch.check_mask_before_draw);
-  g_gpu_device->SetPipeline(m_batch_pipelines[depth_test][static_cast<u8>(m_batch.transparency_mode)][static_cast<u8>(
-    render_mode)][texture_mode][BoolToUInt8(m_batch.dithering)][BoolToUInt8(m_batch.interlacing)][check_mask]
+  GPUPipeline* const pipeline =
+    GetBatchPipeline(depth_test, static_cast<u8>(m_batch.transparency_mode), static_cast<u8>(render_mode), texture_mode,
+                     BoolToUInt8(m_batch.dithering), BoolToUInt8(m_batch.interlacing), check_mask);
+  if (!pipeline) [[unlikely]]
+    return;
+
+  g_gpu_device->SetPipeline(pipeline);
                               .get());
 
   GL_INS_FMT("Texture mode: {}", s_batch_texture_modes[texture_mode]);

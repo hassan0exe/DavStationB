@@ -23,11 +23,13 @@
 #include "fmt/core.h"
 
 #include "IconsFontAwesome5.h"
+#include "IconsPromptFont.h"
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
 
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -816,7 +818,17 @@ void ImGuiFullscreen::CreateFooterTextString(SmallStringBase& dest,
     if (!dest.empty())
       dest.append("    ");
 
-    dest.append(icon);
+    // Show the button that actually confirms/cancels when they're swapped.
+    const char* shown_icon = icon;
+    if (ImGuiManager::IsSwapOKCancelEnabled())
+    {
+      if (std::strcmp(icon, ICON_PF_BUTTON_A) == 0)
+        shown_icon = ICON_PF_BUTTON_B;
+      else if (std::strcmp(icon, ICON_PF_BUTTON_B) == 0)
+        shown_icon = ICON_PF_BUTTON_A;
+    }
+
+    dest.append(shown_icon);
     dest.append(' ');
     dest.append(text);
   }
