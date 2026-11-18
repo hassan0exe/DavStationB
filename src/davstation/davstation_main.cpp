@@ -84,8 +84,7 @@ static void SetDefaultSettings(SettingsInterface& si)
 
   // dArkOSen defaults.
   si.SetStringValue("GPU", "Renderer", Settings::GetRendererName(GPURenderer::HardwareVulkan));
-  si.SetStringValue("BIOS", "SearchDirectory", "/roms/bios");
-  
+
   // Controller 1, same layout as the Mini settings on the device.
   si.ClearSection("Pad1");
   si.SetStringValue("Pad1", "Type", "AnalogController");
