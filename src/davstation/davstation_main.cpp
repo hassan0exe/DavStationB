@@ -83,6 +83,7 @@ static void SetDefaultSettings(SettingsInterface& si)
   Settings::SetDefaultHotkeyConfig(si);
 
   si.SetStringValue("GPU", "Renderer", Settings::GetRendererName(GPURenderer::HardwareVulkan));
+  si.SetBoolValue("GPU", "ThreadedPresentation", true);
 
   // Controller 1, same layout as the Mini settings on the device.
   si.ClearSection("Pad1");
