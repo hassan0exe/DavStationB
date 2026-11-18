@@ -735,6 +735,9 @@ public:
   ALWAYS_INLINE static Statistics& GetStatistics() { return s_stats; }
   static void ResetStatistics();
 
+  /// Writes the pipeline cache to disk now, if it changed since it was loaded or last saved.
+  void SavePipelineCache();
+
 protected:
   virtual bool CreateDevice(std::string_view adapter, bool threaded_presentation,
                             std::optional<bool> exclusive_fullscreen_control, FeatureMask disabled_features,

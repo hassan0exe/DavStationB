@@ -62,6 +62,8 @@ static ImGuiID GetBackgroundProgressID(const char* str_id);
 ImFont* g_standard_font = nullptr;
 ImFont* g_medium_font = nullptr;
 ImFont* g_large_font = nullptr;
+ImFont* g_item_medium_font = nullptr;
+ImFont* g_item_large_font = nullptr;
 ImFont* g_icon_font = nullptr;
 
 float g_layout_scale = 1.0f;
@@ -202,11 +204,32 @@ static std::vector<BackgroundProgressDialogData> s_background_progress_dialogs;
 static std::mutex s_background_progress_lock;
 } // namespace ImGuiFullscreen
 
-void ImGuiFullscreen::SetFonts(ImFont* standard_font, ImFont* medium_font, ImFont* large_font)
+void ImGuiFullscreen::SetFonts(ImFont* standard_font, ImFont* medium_font, ImFont* large_font,
+                               ImFont* item_medium_font, ImFont* item_large_font)
 {
   g_standard_font = standard_font;
   g_medium_font = medium_font;
   g_large_font = large_font;
+  g_item_medium_font = item_medium_font;
+  g_item_large_font = item_large_font;
+}
+
+static ImFont* GetMenuItemFont(ImFont* font)
+{
+  using namespace ImGuiFullscreen;
+  if (font == g_large_font && g_item_large_font)
+    return g_item_large_font;
+  if (font == g_medium_font && g_item_medium_font)
+    return g_item_medium_font;
+  return font;
+}
+
+static void ScaleMenuItem(float* height, ImFont** font, ImFont** summary_font)
+{
+  *height *= ImGuiFullscreen::LAYOUT_MENU_ITEM_SCALE;
+  *font = GetMenuItemFont(*font);
+  if (summary_font)
+    *summary_font = GetMenuItemFont(*summary_font);
 }
 
 bool ImGuiFullscreen::Initialize(const char* placeholder_image_path)
@@ -244,6 +267,8 @@ void ImGuiFullscreen::Shutdown()
   g_standard_font = nullptr;
   g_medium_font = nullptr;
   g_large_font = nullptr;
+  g_item_medium_font = nullptr;
+  g_item_large_font = nullptr;
 
   s_texture_cache.Clear();
 
@@ -890,6 +915,7 @@ void ImGuiFullscreen::BeginMenuButtons(u32 num_items, float y_align, float x_pad
                                        float item_height)
 {
   s_menu_button_index = 0;
+  item_height *= LAYOUT_MENU_ITEM_SCALE;
 
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, LayoutScale(x_padding, y_padding));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
@@ -1077,19 +1103,19 @@ void ImGuiFullscreen::MenuHeading(const char* title, bool draw_line /*= true*/)
 
   bool visible, hovered;
   ImRect bb;
-  MenuButtonFrame(title, false, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY, &visible, &hovered, &bb);
+  MenuButtonFrame(title, false, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY * LAYOUT_MENU_ITEM_SCALE, &visible, &hovered, &bb);
   if (!visible)
     return;
 
   ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
-  ImGui::PushFont(g_large_font);
+  ImGui::PushFont(GetMenuItemFont(g_large_font));
   ImGui::RenderTextClipped(bb.Min, bb.Max, title, nullptr, nullptr, ImVec2(0.0f, 0.0f), &bb);
   ImGui::PopFont();
   ImGui::PopStyleColor();
 
   if (draw_line)
   {
-    const ImVec2 line_start(bb.Min.x, bb.Min.y + g_large_font->FontSize + line_padding);
+    const ImVec2 line_start(bb.Min.x, bb.Min.y + GetMenuItemFont(g_large_font)->FontSize + line_padding);
     const ImVec2 line_end(bb.Max.x, line_start.y);
     ImGui::GetWindowDrawList()->AddLine(line_start, line_end, ImGui::GetColorU32(ImGuiCol_TextDisabled),
                                         line_thickness);
@@ -1104,19 +1130,19 @@ bool ImGuiFullscreen::MenuHeadingButton(const char* title, const char* value /*=
 
   ImRect bb;
   bool visible, hovered;
-  bool pressed = MenuButtonFrame(title, enabled, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY, &visible, &hovered, &bb);
+  bool pressed = MenuButtonFrame(title, enabled, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY * LAYOUT_MENU_ITEM_SCALE, &visible, &hovered, &bb);
   if (!visible)
     return false;
 
   if (!enabled)
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
-  ImGui::PushFont(g_large_font);
+  ImGui::PushFont(GetMenuItemFont(g_large_font));
   ImGui::RenderTextClipped(bb.Min, bb.Max, title, nullptr, nullptr, ImVec2(0.0f, 0.0f), &bb);
 
   if (value)
   {
     const ImVec2 value_size(
-      g_large_font->CalcTextSizeA(g_large_font->FontSize, std::numeric_limits<float>::max(), 0.0f, value));
+      GetMenuItemFont(g_large_font)->CalcTextSizeA(GetMenuItemFont(g_large_font)->FontSize, std::numeric_limits<float>::max(), 0.0f, value));
     const ImRect value_bb(ImVec2(bb.Max.x - value_size.x, bb.Min.y), ImVec2(bb.Max.x, bb.Max.y));
     ImGui::RenderTextClipped(value_bb.Min, value_bb.Max, value, nullptr, nullptr, ImVec2(0.0f, 0.0f), &value_bb);
   }
@@ -1127,7 +1153,7 @@ bool ImGuiFullscreen::MenuHeadingButton(const char* title, const char* value /*=
 
   if (draw_line)
   {
-    const ImVec2 line_start(bb.Min.x, bb.Min.y + g_large_font->FontSize + line_padding);
+    const ImVec2 line_start(bb.Min.x, bb.Min.y + GetMenuItemFont(g_large_font)->FontSize + line_padding);
     const ImVec2 line_end(bb.Max.x, line_start.y);
     ImGui::GetWindowDrawList()->AddLine(line_start, line_end, ImGui::GetColorU32(ImGuiCol_TextDisabled),
                                         line_thickness);
@@ -1153,6 +1179,7 @@ bool ImGuiFullscreen::DefaultActiveButton(const char* title, bool is_active, boo
 bool ImGuiFullscreen::ActiveButtonWithRightText(const char* title, const char* right_title, bool is_active,
                                                 bool enabled, float height, ImFont* font)
 {
+  ScaleMenuItem(&height, &font, nullptr);
   if (is_active)
   {
     // don't draw over a prerendered border
@@ -1197,6 +1224,7 @@ bool ImGuiFullscreen::ActiveButtonWithRightText(const char* title, const char* r
 bool ImGuiFullscreen::MenuButton(const char* title, const char* summary, bool enabled, float height, ImFont* font,
                                  ImFont* summary_font)
 {
+  ScaleMenuItem(&height, &font, &summary_font);
   ImRect bb;
   bool visible, hovered;
   bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb);
@@ -1232,6 +1260,7 @@ bool ImGuiFullscreen::MenuButton(const char* title, const char* summary, bool en
 bool ImGuiFullscreen::MenuButtonWithoutSummary(const char* title, bool enabled, float height, ImFont* font,
                                                const ImVec2& text_align)
 {
+  ScaleMenuItem(&height, &font, nullptr);
   ImRect bb;
   bool visible, hovered;
   bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb);
@@ -1260,6 +1289,7 @@ bool ImGuiFullscreen::MenuImageButton(const char* title, const char* summary, Im
                                       const ImVec2& image_size, bool enabled, float height, const ImVec2& uv0,
                                       const ImVec2& uv1, ImFont* title_font, ImFont* summary_font)
 {
+  ScaleMenuItem(&height, &title_font, &summary_font);
   ImRect bb;
   bool visible, hovered;
   bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb);
@@ -1389,6 +1419,7 @@ bool ImGuiFullscreen::FloatingButton(const char* text, float x, float y, float w
 bool ImGuiFullscreen::ToggleButton(const char* title, const char* summary, bool* v, bool enabled, float height,
                                    ImFont* font, ImFont* summary_font)
 {
+  ScaleMenuItem(&height, &font, &summary_font);
   ImRect bb;
   bool visible, hovered;
   bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb, ImGuiButtonFlags_PressedOnClick);
@@ -1463,6 +1494,7 @@ bool ImGuiFullscreen::ToggleButton(const char* title, const char* summary, bool*
 bool ImGuiFullscreen::ThreeWayToggleButton(const char* title, const char* summary, std::optional<bool>* v, bool enabled,
                                            float height, ImFont* font, ImFont* summary_font)
 {
+  ScaleMenuItem(&height, &font, &summary_font);
   ImRect bb;
   bool visible, hovered;
   bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb, ImGuiButtonFlags_PressedOnClick);
@@ -1494,7 +1526,7 @@ bool ImGuiFullscreen::ThreeWayToggleButton(const char* title, const char* summar
   const float toggle_width = LayoutScale(50.0f);
   const float toggle_height = LayoutScale(25.0f);
   const float toggle_x = LayoutScale(8.0f);
-  const float toggle_y = (LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT) - toggle_height) * 0.5f;
+  const float toggle_y = (LayoutScale(height) - toggle_height) * 0.5f;
   const float toggle_radius = toggle_height * 0.5f;
   const ImVec2 toggle_pos(bb.Max.x - toggle_width - toggle_x, bb.Min.y + toggle_y);
 
@@ -1545,6 +1577,7 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, s32* v
                                   float height /*= LAYOUT_MENU_BUTTON_HEIGHT*/, ImFont* font /*= g_large_font*/,
                                   ImFont* summary_font /*= g_medium_font*/, const char* ok_text /*= "OK"*/)
 {
+  ScaleMenuItem(&height, &font, &summary_font);
   ImRect bb;
   bool visible, hovered;
   bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb);
@@ -1623,6 +1656,7 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, float*
                                   float height /*= LAYOUT_MENU_BUTTON_HEIGHT*/, ImFont* font /*= g_large_font*/,
                                   ImFont* summary_font /*= g_medium_font*/, const char* ok_text /*= "OK"*/)
 {
+  ScaleMenuItem(&height, &font, &summary_font);
   ImRect bb;
   bool visible, hovered;
   bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb);
@@ -1698,6 +1732,7 @@ bool ImGuiFullscreen::RangeButton(const char* title, const char* summary, float*
 bool ImGuiFullscreen::MenuButtonWithValue(const char* title, const char* summary, const char* value, bool enabled,
                                           float height, ImFont* font, ImFont* summary_font)
 {
+  ScaleMenuItem(&height, &font, &summary_font);
   ImRect bb;
   bool visible, hovered;
   bool pressed = MenuButtonFrame(title, enabled, height, &visible, &hovered, &bb);
@@ -2204,7 +2239,7 @@ void ImGuiFullscreen::DrawFileSelector()
   if (!s_file_selector_open)
     return;
 
-  ImGui::SetNextWindowSize(ImMin(LayoutScale(1000.0f, 650.0f), ImGui::GetIO().DisplaySize));
+  ImGui::SetNextWindowSize(LayoutScale(1000.0f, 650.0f));
   ImGui::SetNextWindowPos((ImGui::GetIO().DisplaySize - LayoutScale(0.0f, LAYOUT_FOOTER_HEIGHT)) * 0.5f,
                           ImGuiCond_Always, ImVec2(0.5f, 0.5f));
   ImGui::OpenPopup(s_file_selector_title.c_str());
@@ -2355,7 +2390,7 @@ void ImGuiFullscreen::DrawChoiceDialog()
   const float title_height =
     g_large_font->FontSize + ImGui::GetStyle().FramePadding.y * 2.0f + ImGui::GetStyle().WindowPadding.y * 2.0f;
   const float height =
-    std::min(LayoutScale(480.0f), title_height + (LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY) +
+    std::min(LayoutScale(480.0f), title_height + (LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY * LAYOUT_MENU_ITEM_SCALE) +
                                                   LayoutScale(LAYOUT_MENU_BUTTON_Y_PADDING) * 2.0f) *
                                                    static_cast<float>(s_choice_dialog_options.size()));
   ImGui::SetNextWindowSize(ImVec2(width, height));

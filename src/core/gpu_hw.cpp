@@ -1620,6 +1620,9 @@ bool GPU_HW::CompilePipelines(Error* error)
 
 #undef UPDATE_PROGRESS
 
+  // Save now: the process may be killed instead of shut down, and then the cache would never be written.
+  g_gpu_device->SavePipelineCache();
+
   return true;
 }
 

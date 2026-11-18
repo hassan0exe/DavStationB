@@ -90,6 +90,8 @@ static ImFont* s_standard_font;
 static ImFont* s_fixed_font;
 static ImFont* s_medium_font;
 static ImFont* s_large_font;
+static ImFont* s_item_medium_font;
+static ImFont* s_item_large_font;
 
 static DynamicHeapArray<u8> s_standard_font_data;
 static DynamicHeapArray<u8> s_fixed_font_data;
@@ -275,7 +277,9 @@ void ImGuiManager::Shutdown()
   s_fixed_font = nullptr;
   s_medium_font = nullptr;
   s_large_font = nullptr;
-  ImGuiFullscreen::SetFonts(nullptr, nullptr, nullptr);
+  s_item_medium_font = nullptr;
+  s_item_large_font = nullptr;
+  ImGuiFullscreen::SetFonts(nullptr, nullptr, nullptr, nullptr, nullptr);
 }
 
 float ImGuiManager::GetWindowWidth()
@@ -680,14 +684,26 @@ bool ImGuiManager::AddImGuiFonts(bool fullscreen_fonts)
     s_large_font = AddTextFont(large_font_size);
     if (!s_large_font || !AddIconFonts(large_font_size))
       return false;
+
+    const float item_medium_font_size = medium_font_size * ImGuiFullscreen::LAYOUT_MENU_ITEM_SCALE;
+    s_item_medium_font = AddTextFont(item_medium_font_size);
+    if (!s_item_medium_font || !AddIconFonts(item_medium_font_size))
+      return false;
+
+    const float item_large_font_size = large_font_size * ImGuiFullscreen::LAYOUT_MENU_ITEM_SCALE;
+    s_item_large_font = AddTextFont(item_large_font_size);
+    if (!s_item_large_font || !AddIconFonts(item_large_font_size))
+      return false;
   }
   else
   {
     s_medium_font = nullptr;
     s_large_font = nullptr;
+    s_item_medium_font = nullptr;
+    s_item_large_font = nullptr;
   }
 
-  ImGuiFullscreen::SetFonts(s_standard_font, s_medium_font, s_large_font);
+  ImGuiFullscreen::SetFonts(s_standard_font, s_medium_font, s_large_font, s_item_medium_font, s_item_large_font);
 
   return io.Fonts->Build();
 }

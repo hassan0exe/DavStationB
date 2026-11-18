@@ -27,11 +27,12 @@ namespace ImGuiFullscreen {
   ImVec4(static_cast<float>((hex >> 16) & 0xFFu) / 255.0f, static_cast<float>((hex >> 8) & 0xFFu) / 255.0f,            \
          static_cast<float>(hex & 0xFFu) / 255.0f, static_cast<float>(alpha) / 255.0f)
 
-static constexpr float LAYOUT_SCREEN_WIDTH = 1280.0f / 1.5f; // 1.5x larger UI than the original 1280x720 layout
-static constexpr float LAYOUT_SCREEN_HEIGHT = 720.0f / 1.5f;
+static constexpr float LAYOUT_SCREEN_WIDTH = 1280.0f;
+static constexpr float LAYOUT_SCREEN_HEIGHT = 720.0f;
 static constexpr float LAYOUT_LARGE_FONT_SIZE = 26.0f;
 static constexpr float LAYOUT_MEDIUM_FONT_SIZE = 16.0f;
 static constexpr float LAYOUT_SMALL_FONT_SIZE = 10.0f;
+static constexpr float LAYOUT_MENU_ITEM_SCALE = 1.5f; // menu items and section headings only
 static constexpr float LAYOUT_MENU_BUTTON_HEIGHT = 50.0f;
 static constexpr float LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY = 26.0f;
 static constexpr float LAYOUT_MENU_BUTTON_X_PADDING = 15.0f;
@@ -46,6 +47,8 @@ static constexpr float LAYOUT_HORIZONTAL_MENU_ITEM_WIDTH = 250.0f;
 extern ImFont* g_standard_font;
 extern ImFont* g_medium_font;
 extern ImFont* g_large_font;
+extern ImFont* g_item_medium_font;
+extern ImFont* g_item_large_font;
 
 extern float g_layout_scale;
 extern float g_rcp_layout_scale;
@@ -121,7 +124,8 @@ ImRect CenterImage(const ImRect& fit_rect, const ImVec2& image_size);
 bool Initialize(const char* placeholder_image_path);
 
 void SetTheme(bool light);
-void SetFonts(ImFont* standard_font, ImFont* medium_font, ImFont* large_font);
+void SetFonts(ImFont* standard_font, ImFont* medium_font, ImFont* large_font, ImFont* item_medium_font,
+              ImFont* item_large_font);
 bool UpdateLayoutScale();
 
 /// Shuts down, clearing all state.
