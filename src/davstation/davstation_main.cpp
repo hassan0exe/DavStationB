@@ -82,7 +82,6 @@ static void SetDefaultSettings(SettingsInterface& si)
   Settings::SetDefaultControllerConfig(si);
   Settings::SetDefaultHotkeyConfig(si);
 
-  // dArkOSen defaults.
   si.SetStringValue("GPU", "Renderer", Settings::GetRendererName(GPURenderer::HardwareVulkan));
 
   // Controller 1, same layout as the Mini settings on the device.
