@@ -57,7 +57,8 @@ void OpenGLDevice::SetErrorObject(Error* errptr, std::string_view prefix, GLenum
 
 RenderAPI OpenGLDevice::GetRenderAPI() const
 {
-  return m_gl_context->IsGLES() ? RenderAPI::OpenGLES : RenderAPI::OpenGL;
+  // The host asks for the API before the context exists (to create the window), so check for it first.
+  return (m_gl_context && m_gl_context->IsGLES()) ? RenderAPI::OpenGLES : RenderAPI::OpenGL;
 }
 
 std::unique_ptr<GPUTexture> OpenGLDevice::CreateTexture(u32 width, u32 height, u32 layers, u32 levels, u32 samples,

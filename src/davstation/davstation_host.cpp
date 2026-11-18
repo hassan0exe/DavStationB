@@ -154,7 +154,7 @@ static WindowInfo GetWindowInfoForWindow()
 std::optional<WindowInfo> Host::AcquireRenderWindow(bool recreate_window)
 {
   const RenderAPI api = g_gpu_device ? g_gpu_device->GetRenderAPI() : RenderAPI::None;
-  if (s_window && (recreate_window || api != s_window_api))
+  if (s_window && (recreate_window || !GPUDevice::IsSameRenderAPI(api, s_window_api)))
     DavStationHost::DestroyWindow();
 
   if (!s_window && !CreateWindowForAPI(api))
