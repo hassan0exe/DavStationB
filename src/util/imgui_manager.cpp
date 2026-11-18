@@ -1108,7 +1108,8 @@ bool ImGuiManager::ProcessGenericInputEvent(GenericInputBinding key, float value
       imkey = ImGuiKey_GamepadFaceRight;
   }
 
-  ImGui::GetIO().AddKeyAnalogEvent(imkey, (value > 0.0f), value);  return s_imgui_wants_keyboard.load(std::memory_order_acquire);
+  ImGui::GetIO().AddKeyAnalogEvent(imkey, (value > 0.0f), value);
+  return s_imgui_wants_keyboard.load(std::memory_order_acquire);
 }
 
 void ImGuiManager::CreateSoftwareCursorTextures()
