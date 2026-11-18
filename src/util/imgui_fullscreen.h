@@ -27,8 +27,8 @@ namespace ImGuiFullscreen {
   ImVec4(static_cast<float>((hex >> 16) & 0xFFu) / 255.0f, static_cast<float>((hex >> 8) & 0xFFu) / 255.0f,            \
          static_cast<float>(hex & 0xFFu) / 255.0f, static_cast<float>(alpha) / 255.0f)
 
-static constexpr float LAYOUT_SCREEN_WIDTH = 1280.0f;
-static constexpr float LAYOUT_SCREEN_HEIGHT = 720.0f;
+static constexpr float LAYOUT_SCREEN_WIDTH = 1280.0f / 1.5f; // 1.5x larger UI than the original 1280x720 layout
+static constexpr float LAYOUT_SCREEN_HEIGHT = 720.0f / 1.5f;
 static constexpr float LAYOUT_LARGE_FONT_SIZE = 26.0f;
 static constexpr float LAYOUT_MEDIUM_FONT_SIZE = 16.0f;
 static constexpr float LAYOUT_SMALL_FONT_SIZE = 10.0f;
