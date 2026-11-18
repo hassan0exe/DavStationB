@@ -173,6 +173,7 @@ std::optional<float> WindowInfo::QueryRefreshRateForWindow(const WindowInfo& wi)
 }
 
 #else
+
 #include <SDL3/SDL.h>
 
 #ifdef ENABLE_X11
