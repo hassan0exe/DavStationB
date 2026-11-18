@@ -325,6 +325,7 @@ bool SDLInputSource::InitializeSubsystem()
     SDL_free(mappings);
   INFO_LOG("{} controller mappings are loaded.", num_mappings);
   return true;
+}
 
 void SDLInputSource::ShutdownSubsystem()
 {
