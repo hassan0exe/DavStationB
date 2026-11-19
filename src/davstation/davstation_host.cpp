@@ -27,6 +27,9 @@
 
 #include <atomic>
 #include <cstring>
+#include <functional>
+#include <mutex>
+#include <vector>
 
 Log_SetChannel(DavStationHost);
 
@@ -37,6 +40,10 @@ static std::atomic_bool s_signal_shutdown{false};
 static bool s_shutdown_pending = false;
 static bool s_shutdown_save_state = false;
 static bool s_exit_requested = false;
+
+// Work queued by Host::RunOnCPUThread(), run from ProcessPendingWork() outside of any frame.
+static std::mutex s_cpu_thread_work_lock;
+static std::vector<std::function<void()>> s_cpu_thread_work;
 
 //////////////////////////////////////////////////////////////////////////
 // DavStationHost
@@ -49,6 +56,13 @@ void DavStationHost::RequestShutdownFromSignal()
 
 void DavStationHost::ProcessPendingWork()
 {
+  std::vector<std::function<void()>> work;
+  {
+    std::unique_lock lock(s_cpu_thread_work_lock);
+    work.swap(s_cpu_thread_work);
+  }
+  for (const std::function<void()>& func : work)
+    func();
   if (s_signal_shutdown.exchange(false, std::memory_order_acq_rel))
   {
     INFO_LOG("Shutdown requested by signal.");
@@ -414,8 +428,18 @@ void Host::PumpMessagesOnCPUThread()
 
 void Host::RunOnCPUThread(std::function<void()> function, bool block /* = false */)
 {
-  // Everything is on one thread.
-  function();
+  // Everything runs on one thread, so a blocking call can't wait on a queue. Run it now.
+  if (block)
+  {
+    function();
+    return;
+  }
+
+  // Otherwise queue it. Callers like the fullscreen UI call this in the middle of drawing a frame, and running
+  // the work there (e.g. applying settings, which can recompile pipelines and draw a loading screen) re-enters
+  // the frame and repeats the same input.
+  std::unique_lock lock(s_cpu_thread_work_lock);
+  s_cpu_thread_work.push_back(std::move(function));
 }
 
 void Host::RequestSystemShutdown(bool allow_confirm, bool save_state)
