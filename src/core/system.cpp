@@ -306,6 +306,9 @@ static float s_present_time_max_accumulator = 0.0f;
 static u32 s_present_time_count = 0;
 static float s_present_time_average = 0.0f;
 static float s_present_time_maximum = 0.0f;
+
+// Time blocked on GPU fences per frame (GL stream buffers and readbacks).
+static float s_sync_wait_average = 0.0f;
 static Common::Timer s_fps_timer;
 static Common::Timer s_frame_timer;
 static Threading::ThreadHandle s_cpu_thread_handle;
@@ -743,6 +746,10 @@ float System::GetPresentAverageTime()
 float System::GetPresentMaximumTime()
 {
   return s_present_time_maximum;
+}
+float System::GetSyncWaitAverageTime()
+{
+  return s_sync_wait_average;
 }
 const System::FrameTimeHistory& System::GetFrameTimeHistory()
 {
@@ -3213,6 +3220,7 @@ void System::UpdatePerformanceCounters()
   s_present_time_count = 0;
 
   if (g_settings.display_show_gpu_stats)
+  s_sync_wait_average = GPUDevice::GetAndResetSyncWaitTime() / frames_runf;
     g_gpu->UpdateStatistics(frames_run);
 
   if (s_pre_frame_sleep)
