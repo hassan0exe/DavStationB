@@ -855,7 +855,9 @@ bool OpenGLDevice::OpenPipelineCache(const std::string& filename)
 
 bool OpenGLDevice::GetPipelineCacheData(DynamicHeapArray<u8>* data)
 {
-  // Self-managed.
+  // Self-managed: the programs are already in the file, only the index is written at close. Write it now too, the
+  // process may be killed instead of shut down.
+  WritePipelineCacheIndex();
   return false;
 }
 
@@ -994,15 +996,19 @@ bool OpenGLDevice::DiscardPipelineCache()
 
 void OpenGLDevice::ClosePipelineCache()
 {
-  const ScopedGuard file_closer = [this]() {
-    if (m_pipeline_disk_cache_file)
-    {
-      std::fclose(m_pipeline_disk_cache_file);
-      m_pipeline_disk_cache_file = nullptr;
-    }
-  };
+  WritePipelineCacheIndex();
 
-  if (!m_pipeline_disk_cache_changed)
+  if (m_pipeline_disk_cache_file)
+  {
+    std::fclose(m_pipeline_disk_cache_file);
+    m_pipeline_disk_cache_file = nullptr;
+  }
+}
+
+void OpenGLDevice::WritePipelineCacheIndex()
+{
+  // The index and footer go after the program data. New programs are written over them, then they're written again.
+  if (!m_pipeline_disk_cache_file || !m_pipeline_disk_cache_changed)
   {
     VERBOSE_LOG("Not updating pipeline cache because it has not changed.");
     return;
@@ -1042,5 +1048,11 @@ void OpenGLDevice::ClosePipelineCache()
   footer.num_programs = count;
 
   if (std::fwrite(&footer, sizeof(footer), 1, m_pipeline_disk_cache_file) != 1) [[unlikely]]
+  {
     ERROR_LOG("Failed to write footer.");
+    return;
+  }
+
+  std::fflush(m_pipeline_disk_cache_file);
+  m_pipeline_disk_cache_changed = false;
 }
