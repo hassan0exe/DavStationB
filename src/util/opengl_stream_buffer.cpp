@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: (GPL-3.0 OR CC-BY-NC-ND-4.0)
 
 #include "opengl_stream_buffer.h"
+#include "gpu_device.h"
 
 #include "common/align.h"
 #include "common/assert.h"
+#include "common/timer.h"
 
 #include <array>
 #include <cstdio>
@@ -188,7 +190,9 @@ protected:
 
   ALWAYS_INLINE void WaitForSync(GLsync& sync)
   {
+    const Common::Timer wait_timer;
     glClientWaitSync(sync, GL_SYNC_FLUSH_COMMANDS_BIT, GL_TIMEOUT_IGNORED);
+    GPUDevice::AddSyncWaitTime(static_cast<float>(wait_timer.GetTimeMilliseconds()));
     glDeleteSync(sync);
     sync = nullptr;
   }
