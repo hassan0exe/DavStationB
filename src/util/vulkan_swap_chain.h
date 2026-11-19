@@ -73,7 +73,7 @@ public:
   ALWAYS_INLINE bool IsPresentModeSynchronizing() const { return (m_present_mode == VK_PRESENT_MODE_FIFO_KHR); }
   ALWAYS_INLINE VkPresentModeKHR GetPresentMode() const { return m_present_mode; }
 
-  VkResult AcquireNextImage();
+  VkResult AcquireNextImage(bool wait = true);
   void ReleaseCurrentImage();
   void ResetImageAcquireResult();
 

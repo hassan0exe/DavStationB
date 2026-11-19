@@ -398,6 +398,10 @@ private:
 
   void DoSubmitCommandBuffer(u32 index, VulkanSwapChain* present_swap_chain);
   void DoPresent(VulkanSwapChain* present_swap_chain);
+
+  /// False when vsync is off but the surface only offers FIFO: then frames are skipped instead of waiting for an
+  /// image, so the emulation never blocks on the display.
+  bool ShouldWaitForSwapChainImage(const VulkanSwapChain* swap_chain) const;
   void WaitForPresentComplete(std::unique_lock<std::mutex>& lock);
   void PresentThread();
   void StartPresentThread();

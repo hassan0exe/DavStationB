@@ -320,9 +320,9 @@ bool VulkanSwapChain::SelectPresentMode(VkSurfaceKHR surface, GPUVSyncMode* vsyn
       }
       else
       {
-        WARNING_LOG("Mailbox not supported for vsync-disabled, using FIFO.");
+        // Vsync stays off: frames are only presented when a swapchain image is free, nothing waits for one.
+        WARNING_LOG("Mailbox not supported for vsync-disabled, using FIFO without waiting for images.");
         *present_mode = VK_PRESENT_MODE_FIFO_KHR;
-        *vsync_mode = GPUVSyncMode::FIFO;
       }
     }
     break;
@@ -622,20 +622,29 @@ void VulkanSwapChain::DestroySwapChain()
   m_window_info.surface_height = 0;
 }
 
-VkResult VulkanSwapChain::AcquireNextImage()
+VkResult VulkanSwapChain::AcquireNextImage(bool wait /* = true */)
 {
   if (m_image_acquire_result.has_value())
-    return m_image_acquire_result.value();
+  {
+    // An attempt that didn't wait and found no free image can be tried again.
+    if (m_image_acquire_result.value() != VK_NOT_READY && m_image_acquire_result.value() != VK_TIMEOUT)
+      return m_image_acquire_result.value();
+
+    m_image_acquire_result.reset();
+  }
 
   if (!m_swap_chain)
     return VK_ERROR_SURFACE_LOST_KHR;
 
-  // Use a different semaphore for each image.
-  m_current_semaphore = (m_current_semaphore + 1) % static_cast<u32>(m_semaphores.size());
-
+  // Use a different semaphore for each image. Only move on when an image was acquired, a failed attempt
+  // doesn't signal the semaphore.
+  const u32 next_semaphore = (m_current_semaphore + 1) % static_cast<u32>(m_semaphores.size());
   const VkResult res =
-    vkAcquireNextImageKHR(VulkanDevice::GetInstance().GetVulkanDevice(), m_swap_chain, UINT64_MAX,
-                          m_semaphores[m_current_semaphore].available_semaphore, VK_NULL_HANDLE, &m_current_image);
+    vkAcquireNextImageKHR(VulkanDevice::GetInstance().GetVulkanDevice(), m_swap_chain, wait ? UINT64_MAX : 0,
+                          m_semaphores[next_semaphore].available_semaphore, VK_NULL_HANDLE, &m_current_image);
+  if (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR)
+    m_current_semaphore = next_semaphore;
+
   m_image_acquire_result = res;
   return res;
 }

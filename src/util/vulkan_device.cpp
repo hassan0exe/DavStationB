@@ -1509,7 +1509,12 @@ void VulkanDevice::DoPresent(VulkanSwapChain* present_swap_chain)
   // Grab the next image as soon as possible, that way we spend less time blocked on the next
   // submission. Don't care if it fails, we'll deal with that at the presentation call site.
   // Credit to dxvk for the idea.
-  present_swap_chain->AcquireNextImage();
+  present_swap_chain->AcquireNextImage(ShouldWaitForSwapChainImage(present_swap_chain));
+}
+
+bool VulkanDevice::ShouldWaitForSwapChainImage(const VulkanSwapChain* swap_chain) const
+{
+  return (m_vsync_mode != GPUVSyncMode::Disabled || swap_chain->GetPresentMode() != VK_PRESENT_MODE_FIFO_KHR);
 }
 
 void VulkanDevice::WaitForPresentComplete()
@@ -2492,7 +2497,16 @@ bool VulkanDevice::BeginPresent(bool frame_skip, u32 clear_color)
     return false;
   }
 
-  VkResult res = m_swap_chain->AcquireNextImage();
+  VkResult res = m_swap_chain->AcquireNextImage(ShouldWaitForSwapChainImage(m_swap_chain.get()));
+  if (res == VK_NOT_READY || res == VK_TIMEOUT)
+  {
+    // No image free yet (vsync off on a FIFO-only surface). Skip showing this frame instead of waiting for the
+    // display. Still submit the command buffer, so the work recorded for this frame doesn't pile up.
+    m_swap_chain->ReleaseCurrentImage();
+    SubmitCommandBuffer(false);
+    TrimTexturePool();
+    return false;
+  }
   if (res != VK_SUCCESS)
   {
     LOG_VULKAN_ERROR(res, "vkAcquireNextImageKHR() failed: ");
