@@ -91,14 +91,11 @@ struct Settings
   bool apply_game_settings : 1 = true;
   bool enable_cheats : 1 = false;
   bool disable_all_enhancements : 1 = false;
-  bool enable_discord_presence : 1 = false;
-  bool pine_enable : 1 = false;
 
   bool rewind_enable : 1 = false;
   float rewind_save_frequency = 10.0f;
   u32 rewind_save_slots = 10;
   u32 runahead_frames = 0;
-  u16 pine_slot = DEFAULT_PINE_SLOT;
 
   GPURenderer gpu_renderer = DEFAULT_GPU_RENDERER;
   std::string gpu_adapter;
@@ -200,7 +197,6 @@ struct Settings
   bool audio_output_muted : 1 = false;
 
   bool use_old_mdec_routines : 1 = false;
-  bool pcdrv_enable : 1 = false;
   bool export_shared_memory : 1 = false;
 
   // timing hacks section
@@ -271,9 +267,6 @@ struct Settings
   bool memory_card_use_playlist_title = true;
 
   MultitapMode multitap_mode = DEFAULT_MULTITAP_MODE;
-
-  std::string pcdrv_root;
-  bool pcdrv_enable_writes = false;
 
   LOGLEVEL log_level = DEFAULT_LOG_LEVEL;
   std::string log_filter;
@@ -542,12 +535,6 @@ struct Settings
   static constexpr bool DEFAULT_FAST_BOOT_VALUE = true;
   static constexpr bool DEFAULT_THREADED_PRESENTATION = true;
 #endif
-
-  // PINE uses a concept of "slot" to be able to communicate with multiple
-  // emulators at the same time, each slot should be unique to each emulator to
-  // allow PnP and configurable by the end user so that several runs don't
-  // conflict with each others
-  static constexpr u16 DEFAULT_PINE_SLOT = 28011;
 };
 
 extern Settings g_settings;

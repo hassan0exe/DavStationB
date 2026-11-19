@@ -384,7 +384,12 @@ void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, float 
       FormatProcessorStat(text, System::GetGPUUsage(), System::GetGPUAverageTime());
       DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
     }
-
+    if (g_settings.display_show_gpu_usage)
+    {
+      text.format("Present: {:.2f}ms avg, {:.2f}ms max", System::GetPresentAverageTime(),
+                  System::GetPresentMaximumTime());
+      DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
+    }
     if (g_settings.display_show_status_indicators)
     {
       const bool rewinding = System::IsRewinding();
