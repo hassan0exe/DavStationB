@@ -354,7 +354,7 @@ bool System::Internal::PerformEarlyHardwareChecks(Error* error)
   if (!cpuinfo_has_x86_sse4_1())
   {
     Error::SetStringFmt(error, "Your CPU does not support the SSE4.1 instruction set.\n"
-                               "A CPU from 2008 or newer is required to run DuckStation.");
+                               "A CPU from 2008 or newer is required to run DavStation.");
     return false;
   }
 #endif
@@ -422,7 +422,7 @@ void System::CheckCacheLineSize()
 
 void System::LogStartupInformation()
 {
-  INFO_LOG("DuckStation Version {} [{}]", g_scm_tag_str, g_scm_branch_str);
+  INFO_LOG("DavStation Version {} [{}]", g_scm_tag_str, g_scm_branch_str);
   INFO_LOG("SCM Timestamp: {}", g_scm_date_str);
   INFO_LOG("Build Timestamp: {} {}", __DATE__, __TIME__);
   if (const cpuinfo_package* package = cpuinfo_get_package(0)) [[likely]]
@@ -484,9 +484,6 @@ bool System::Internal::CPUThreadInitialize(Error* error)
   LoadSettings(false);
 
   LogStartupInformation();
-
-  if (g_settings.achievements_enabled)
-    Achievements::Initialize();
 
   return true;
 }
@@ -3219,8 +3216,9 @@ void System::UpdatePerformanceCounters()
   s_present_time_max_accumulator = 0.0f;
   s_present_time_count = 0;
 
-  if (g_settings.display_show_gpu_stats)
   s_sync_wait_average = GPUDevice::GetAndResetSyncWaitTime() / frames_runf;
+
+  if (g_settings.display_show_gpu_stats)
     g_gpu->UpdateStatistics(frames_run);
 
   if (s_pre_frame_sleep)

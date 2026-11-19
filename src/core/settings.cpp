@@ -389,22 +389,6 @@ void Settings::Load(SettingsInterface& si, SettingsInterface& controller_si)
   memory_card_paths[1] = si.GetStringValue("MemoryCards", "Card2Path", "");
   memory_card_use_playlist_title = si.GetBoolValue("MemoryCards", "UsePlaylistTitle", true);
 
-  achievements_enabled = si.GetBoolValue("Cheevos", "Enabled", false);
-  achievements_hardcore_mode = si.GetBoolValue("Cheevos", "ChallengeMode", false);
-  achievements_notifications = si.GetBoolValue("Cheevos", "Notifications", true);
-  achievements_leaderboard_notifications = si.GetBoolValue("Cheevos", "LeaderboardNotifications", true);
-  achievements_sound_effects = si.GetBoolValue("Cheevos", "SoundEffects", true);
-  achievements_overlays = si.GetBoolValue("Cheevos", "Overlays", true);
-  achievements_encore_mode = si.GetBoolValue("Cheevos", "EncoreMode", false);
-  achievements_spectator_mode = si.GetBoolValue("Cheevos", "SpectatorMode", false);
-  achievements_unofficial_test_mode = si.GetBoolValue("Cheevos", "UnofficialTestMode", false);
-  achievements_use_first_disc_from_playlist = si.GetBoolValue("Cheevos", "UseFirstDiscFromPlaylist", true);
-  achievements_use_raintegration = si.GetBoolValue("Cheevos", "UseRAIntegration", false);
-  achievements_notification_duration =
-    si.GetIntValue("Cheevos", "NotificationsDuration", DEFAULT_ACHIEVEMENT_NOTIFICATION_TIME);
-  achievements_leaderboard_duration =
-    si.GetIntValue("Cheevos", "LeaderboardsDuration", DEFAULT_LEADERBOARD_NOTIFICATION_TIME);
-
   log_level = ParseLogLevelName(si.GetStringValue("Logging", "LogLevel", GetLogLevelName(DEFAULT_LOG_LEVEL)).c_str())
                 .value_or(DEFAULT_LOG_LEVEL);
   log_filter = si.GetStringValue("Logging", "LogFilter", "");
@@ -635,20 +619,6 @@ void Settings::Save(SettingsInterface& si, bool ignore_base) const
 
   si.SetStringValue("ControllerPorts", "MultitapMode", GetMultitapModeName(multitap_mode));
 
-  si.SetBoolValue("Cheevos", "Enabled", achievements_enabled);
-  si.SetBoolValue("Cheevos", "ChallengeMode", achievements_hardcore_mode);
-  si.SetBoolValue("Cheevos", "Notifications", achievements_notifications);
-  si.SetBoolValue("Cheevos", "LeaderboardNotifications", achievements_leaderboard_notifications);
-  si.SetBoolValue("Cheevos", "SoundEffects", achievements_sound_effects);
-  si.SetBoolValue("Cheevos", "Overlays", achievements_overlays);
-  si.SetBoolValue("Cheevos", "EncoreMode", achievements_encore_mode);
-  si.SetBoolValue("Cheevos", "SpectatorMode", achievements_spectator_mode);
-  si.SetBoolValue("Cheevos", "UnofficialTestMode", achievements_unofficial_test_mode);
-  si.SetBoolValue("Cheevos", "UseFirstDiscFromPlaylist", achievements_use_first_disc_from_playlist);
-  si.SetBoolValue("Cheevos", "UseRAIntegration", achievements_use_raintegration);
-  si.SetIntValue("Cheevos", "NotificationsDuration", achievements_notification_duration);
-  si.SetIntValue("Cheevos", "LeaderboardsDuration", achievements_leaderboard_duration);
-
   if (!ignore_base)
   {
     si.SetStringValue("Logging", "LogLevel", GetLogLevelName(log_level));
@@ -702,7 +672,6 @@ void Settings::Clear(SettingsInterface& si)
   // Can't wipe out this section, because input profiles.
   si.DeleteValue("ControllerPorts", "MultitapMode");
 
-  si.ClearSection("Cheevos");
   si.ClearSection("Logging");
   si.ClearSection("Debug");
   si.ClearSection("TextureReplacements");
@@ -844,7 +813,7 @@ void Settings::UpdateLogSettings()
 
   if (log_to_file)
   {
-    Log::SetFileOutputParams(log_to_file, Path::Combine(EmuFolders::DataRoot, "duckstation.log").c_str(),
+    Log::SetFileOutputParams(log_to_file, Path::Combine(EmuFolders::DataRoot, "davstation.log").c_str(),
                              log_timestamps);
   }
   else

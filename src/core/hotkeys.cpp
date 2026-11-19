@@ -234,18 +234,6 @@ DEFINE_HOTKEY("ToggleMediaCapture", TRANSLATE_NOOP("Hotkeys", "General"),
                     System::StartMediaCapture();
                 }
               })
-
-DEFINE_HOTKEY("OpenAchievements", TRANSLATE_NOOP("Hotkeys", "General"),
-              TRANSLATE_NOOP("Hotkeys", "Open Achievement List"), [](s32 pressed) {
-                if (!pressed && CanPause())
-                  FullscreenUI::OpenAchievementsWindow();
-              })
-
-DEFINE_HOTKEY("OpenLeaderboards", TRANSLATE_NOOP("Hotkeys", "General"),
-              TRANSLATE_NOOP("Hotkeys", "Open Leaderboard List"), [](s32 pressed) {
-                if (!pressed && CanPause())
-                  FullscreenUI::OpenLeaderboardsWindow();
-              })
 #endif
 
 DEFINE_HOTKEY("Reset", TRANSLATE_NOOP("Hotkeys", "System"), TRANSLATE_NOOP("Hotkeys", "Reset System"), [](s32 pressed) {

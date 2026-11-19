@@ -303,7 +303,6 @@ static void DrawAudioSettingsPage();
 static void DrawMemoryCardSettingsPage();
 static void DrawControllerSettingsPage();
 static void DrawHotkeySettingsPage();
-static void DrawAchievementsSettingsPage();
 static void DrawAdvancedSettingsPage();
 
 static bool IsEditingGameSettings(SettingsInterface* bsi);
@@ -622,14 +621,6 @@ void FullscreenUI::CheckForConfigChanges(const Settings& old_settings)
 {
   if (!IsInitialized())
     return;
-
-  // If achievements got disabled, we might have the menu open...
-  // That means we're going to be reading achievement state.
-  if (old_settings.achievements_enabled && !g_settings.achievements_enabled)
-  {
-    if (s_current_main_window == MainWindowType::Achievements || s_current_main_window == MainWindowType::Leaderboards)
-      ReturnToPreviousWindow();
-  }
 }
 
 void FullscreenUI::OnSystemStarted()
@@ -749,7 +740,6 @@ void FullscreenUI::OpenPauseSubMenu(PauseSubMenu submenu)
 
 void FullscreenUI::Shutdown()
 {
-  Achievements::ClearUIState();
   CloseSaveStateSelector();
   s_cover_image_map.clear();
   s_game_list_sorted_entries = {};
@@ -774,9 +764,6 @@ void FullscreenUI::Render()
 
   ImGuiFullscreen::BeginLayout();
 
-  // Primed achievements must come first, because we don't want the pause screen to be behind them.
-  if (s_current_main_window == MainWindowType::None)
-    Achievements::DrawGameOverlays();
 
   switch (s_current_main_window)
   {
@@ -800,12 +787,6 @@ void FullscreenUI::Render()
       break;
     case MainWindowType::PauseMenu:
       DrawPauseMenu();
-      break;
-    case MainWindowType::Achievements:
-      Achievements::DrawAchievementsWindow();
-      break;
-    case MainWindowType::Leaderboards:
-      Achievements::DrawLeaderboardsWindow();
       break;
     default:
       break;
@@ -1328,7 +1309,7 @@ void FullscreenUI::DrawLandingTemplate(ImVec2* menu_pos, ImVec2* menu_size)
       dl->AddImage(s_app_icon_texture.get(), logo_pos, logo_pos + logo_size);
       dl->AddText(heading_font, heading_font->FontSize,
                   ImVec2(logo_pos.x + logo_size.x + LayoutScale(LAYOUT_MENU_BUTTON_X_PADDING), logo_pos.y),
-                  ImGui::GetColorU32(ImGuiCol_Text), "DuckStation");
+                  ImGui::GetColorU32(ImGuiCol_Text), "DavStation");
     }
 
     // draw time
@@ -1340,33 +1321,6 @@ void FullscreenUI::DrawLandingTemplate(ImVec2* menu_pos, ImVec2* menu_size)
       time_pos = ImVec2(heading_size.x - LayoutScale(LAYOUT_MENU_BUTTON_X_PADDING) - time_size.x,
                         LayoutScale(LAYOUT_MENU_BUTTON_Y_PADDING));
       ImGui::RenderTextClipped(time_pos, time_pos + time_size, heading_str.c_str(), heading_str.end_ptr(), &time_size);
-    }
-
-    // draw achievements info
-    if (Achievements::IsActive())
-    {
-      const auto lock = Achievements::GetLock();
-      const char* username = Achievements::GetLoggedInUserName();
-      if (username)
-      {
-        const ImVec2 name_size = heading_font->CalcTextSizeA(heading_font->FontSize, FLT_MAX, 0.0f, username);
-        const ImVec2 name_pos =
-          ImVec2(time_pos.x - name_size.x - LayoutScale(LAYOUT_MENU_BUTTON_X_PADDING), time_pos.y);
-        ImGui::RenderTextClipped(name_pos, name_pos + name_size, username, nullptr, &name_size);
-
-        // TODO: should we cache this? heap allocations bad...
-        std::string badge_path = Achievements::GetLoggedInUserBadgePath();
-        if (!badge_path.empty()) [[likely]]
-        {
-          const ImVec2 badge_size =
-            LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
-          const ImVec2 badge_pos =
-            ImVec2(name_pos.x - badge_size.x - LayoutScale(LAYOUT_MENU_BUTTON_X_PADDING), time_pos.y);
-
-          dl->AddImage(reinterpret_cast<ImTextureID>(GetCachedTextureAsync(badge_path)), badge_pos,
-                       badge_pos + badge_size);
-        }
-      }
     }
 
     ImGui::PopStyleColor();
@@ -1531,7 +1485,7 @@ void FullscreenUI::DrawExitWindow()
       QueueResetFocus(FocusResetType::ViewChanged);
     }
 
-    if (HorizontalMenuItem(GetCachedTexture("fullscreenui/exit.png"), FSUI_CSTR("Exit DuckStation"),
+    if (HorizontalMenuItem(GetCachedTexture("fullscreenui/exit.png"), FSUI_CSTR("Exit DavStation"),
                            FSUI_CSTR("Completely exits the application, returning you to your desktop.")))
     {
       DoRequestExit();
@@ -2842,18 +2796,18 @@ void FullscreenUI::DrawSettingsWindow()
     static constexpr const char* global_icons[] = {
       ICON_FA_TV,           ICON_FA_DICE_D20,    ICON_FA_COGS,   ICON_PF_MICROCHIP,
       ICON_PF_PICTURE,      ICON_FA_MAGIC,       ICON_PF_SOUND,  ICON_PF_GAMEPAD_ALT,
-      ICON_PF_KEYBOARD_ALT, ICON_PF_MEMORY_CARD, ICON_FA_TROPHY, ICON_FA_EXCLAMATION_TRIANGLE};
+      ICON_PF_KEYBOARD_ALT, ICON_PF_MEMORY_CARD, ICON_FA_EXCLAMATION_TRIANGLE};
     static constexpr const char* per_game_icons[] = {ICON_FA_PARAGRAPH,   ICON_FA_HDD,    ICON_FA_COGS,
                                                      ICON_PF_PICTURE,     ICON_PF_SOUND,  ICON_PF_GAMEPAD_ALT,
-                                                     ICON_PF_MEMORY_CARD, ICON_FA_TROPHY, ICON_FA_EXCLAMATION_TRIANGLE};
+                                                     ICON_PF_MEMORY_CARD, ICON_FA_EXCLAMATION_TRIANGLE};
     static constexpr SettingsPage global_pages[] = {
       SettingsPage::Interface, SettingsPage::Console,        SettingsPage::Emulation,    SettingsPage::BIOS,
       SettingsPage::Display,   SettingsPage::PostProcessing, SettingsPage::Audio,        SettingsPage::Controller,
-      SettingsPage::Hotkey,    SettingsPage::MemoryCards,    SettingsPage::Achievements, SettingsPage::Advanced};
+      SettingsPage::Hotkey,    SettingsPage::MemoryCards,    SettingsPage::Advanced};
     static constexpr SettingsPage per_game_pages[] = {
       SettingsPage::Summary,     SettingsPage::Console,      SettingsPage::Emulation,
       SettingsPage::Display,     SettingsPage::Audio,        SettingsPage::Controller,
-      SettingsPage::MemoryCards, SettingsPage::Achievements, SettingsPage::Advanced};
+      SettingsPage::MemoryCards, SettingsPage::Advanced};
     static constexpr std::array<const char*, static_cast<u32>(SettingsPage::Count)> titles = {
       {FSUI_NSTR("Summary"), FSUI_NSTR("Interface Settings"), FSUI_NSTR("Console Settings"),
        FSUI_NSTR("Emulation Settings"), FSUI_NSTR("BIOS Settings"), FSUI_NSTR("Controller Settings"),
@@ -2984,10 +2938,6 @@ void FullscreenUI::DrawSettingsWindow()
 
       case SettingsPage::Hotkey:
         DrawHotkeySettingsPage();
-        break;
-
-      case SettingsPage::Achievements:
-        DrawAchievementsSettingsPage();
         break;
 
       case SettingsPage::Advanced:
@@ -4534,7 +4484,7 @@ void FullscreenUI::DrawDisplaySettingsPage()
   MenuHeading(FSUI_CSTR("Capture"));
 
   DrawEnumSetting(bsi, FSUI_CSTR("Screenshot Size"),
-                  FSUI_CSTR("Determines the size of screenshots created by DuckStation."), "Display", "ScreenshotMode",
+                  FSUI_CSTR("Determines the size of screenshots created by DavStation."), "Display", "ScreenshotMode",
                   Settings::DEFAULT_DISPLAY_SCREENSHOT_MODE, &Settings::ParseDisplayScreenshotMode,
                   &Settings::GetDisplayScreenshotModeName, &Settings::GetDisplayScreenshotModeDisplayName,
                   DisplayScreenshotMode::Count);
@@ -5018,137 +4968,6 @@ void FullscreenUI::DrawAudioSettingsPage()
   EndMenuButtons();
 }
 
-void FullscreenUI::DrawAchievementsSettingsPage()
-{
-#ifdef ENABLE_RAINTEGRATION
-  if (Achievements::IsUsingRAIntegration())
-  {
-    BeginMenuButtons();
-    ActiveButton(
-      FSUI_ICONSTR(ICON_FA_BAN,
-                   FSUI_CSTR("RAIntegration is being used instead of the built-in achievements implementation.")),
-      false, false, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
-    EndMenuButtons();
-    return;
-  }
-#endif
-
-  SettingsInterface* bsi = GetEditingSettingsInterface();
-
-  BeginMenuButtons();
-
-  MenuHeading(FSUI_CSTR("Settings"));
-  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_TROPHY, "Enable Achievements"),
-                    FSUI_CSTR("When enabled and logged in, DuckStation will scan for achievements on startup."),
-                    "Cheevos", "Enabled", false);
-
-  const bool enabled = bsi->GetBoolValue("Cheevos", "Enabled", false);
-
-  if (DrawToggleSetting(
-        bsi, FSUI_ICONSTR(ICON_FA_HARD_HAT, "Hardcore Mode"),
-        FSUI_CSTR("\"Challenge\" mode for achievements, including leaderboard tracking. Disables save state, "
-                  "cheats, and slowdown functions."),
-        "Cheevos", "ChallengeMode", false, enabled))
-  {
-    if (System::IsValid() && bsi->GetBoolValue("Cheevos", "ChallengeMode", false))
-      ShowToast(std::string(), FSUI_STR("Hardcore mode will be enabled on next game restart."));
-  }
-  DrawToggleSetting(
-    bsi, FSUI_ICONSTR(ICON_FA_INBOX, "Achievement Notifications"),
-    FSUI_CSTR("Displays popup messages on events such as achievement unlocks and leaderboard submissions."), "Cheevos",
-    "Notifications", true, enabled);
-  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_LIST_OL, "Leaderboard Notifications"),
-                    FSUI_CSTR("Displays popup messages when starting, submitting, or failing a leaderboard challenge."),
-                    "Cheevos", "LeaderboardNotifications", true, enabled);
-  DrawToggleSetting(
-    bsi, FSUI_ICONSTR(ICON_FA_HEADPHONES, "Sound Effects"),
-    FSUI_CSTR("Plays sound effects for events such as achievement unlocks and leaderboard submissions."), "Cheevos",
-    "SoundEffects", true, enabled);
-  DrawToggleSetting(
-    bsi, FSUI_ICONSTR(ICON_FA_MAGIC, "Enable In-Game Overlays"),
-    FSUI_CSTR("Shows icons in the lower-right corner of the screen when a challenge/primed achievement is active."),
-    "Cheevos", "Overlays", true, enabled);
-  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_USER_FRIENDS, "Encore Mode"),
-                    FSUI_CSTR("When enabled, each session will behave as if no achievements have been unlocked."),
-                    "Cheevos", "EncoreMode", false, enabled);
-  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_STETHOSCOPE, "Spectator Mode"),
-                    FSUI_CSTR("When enabled, DuckStation will assume all achievements are locked and not send any "
-                              "unlock notifications to the server."),
-                    "Cheevos", "SpectatorMode", false, enabled);
-  DrawToggleSetting(
-    bsi, FSUI_ICONSTR(ICON_FA_MEDAL, "Test Unofficial Achievements"),
-    FSUI_CSTR("When enabled, DuckStation will list achievements from unofficial sets. These achievements are not "
-              "tracked by RetroAchievements."),
-    "Cheevos", "UnofficialTestMode", false, enabled);
-
-  if (!IsEditingGameSettings(bsi))
-  {
-    MenuHeading(FSUI_CSTR("Account"));
-    if (bsi->ContainsValue("Cheevos", "Token"))
-    {
-      ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImGui::GetStyle().Colors[ImGuiCol_Text]);
-      ActiveButton(SmallString::from_format(fmt::runtime(FSUI_ICONSTR(ICON_FA_USER, "Username: {}")),
-                                            bsi->GetTinyStringValue("Cheevos", "Username")),
-                   false, false, ImGuiFullscreen::LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
-
-      TinyString ts_string;
-      ts_string.format(
-        FSUI_FSTR("{:%Y-%m-%d %H:%M:%S}"),
-        fmt::localtime(
-          StringUtil::FromChars<u64>(bsi->GetTinyStringValue("Cheevos", "LoginTimestamp", "0")).value_or(0)));
-      ActiveButton(
-        SmallString::from_format(fmt::runtime(FSUI_ICONSTR(ICON_FA_CLOCK, "Login token generated on {}")), ts_string),
-        false, false, ImGuiFullscreen::LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
-      ImGui::PopStyleColor();
-
-      if (MenuButton(FSUI_ICONSTR(ICON_FA_KEY, "Logout"), FSUI_CSTR("Logs out of RetroAchievements.")))
-      {
-        Host::RunOnCPUThread([]() { Achievements::Logout(); });
-      }
-    }
-    else
-    {
-      ActiveButton(FSUI_ICONSTR(ICON_FA_USER, "Not Logged In"), false, false,
-                   ImGuiFullscreen::LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
-
-      if (MenuButton(FSUI_ICONSTR(ICON_FA_KEY, "Login"), FSUI_CSTR("Logs in to RetroAchievements.")))
-        Host::OnAchievementsLoginRequested(Achievements::LoginRequestReason::UserInitiated);
-    }
-
-    MenuHeading(FSUI_CSTR("Current Game"));
-    if (Achievements::HasActiveGame())
-    {
-      const auto lock = Achievements::GetLock();
-
-      ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImGui::GetStyle().Colors[ImGuiCol_Text]);
-      ActiveButton(SmallString::from_format(fmt::runtime(FSUI_ICONSTR(ICON_FA_BOOKMARK, "Game: {} ({})")),
-                                            Achievements::GetGameID(), Achievements::GetGameTitle()),
-                   false, false, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
-
-      const std::string& rich_presence_string = Achievements::GetRichPresenceString();
-      if (!rich_presence_string.empty())
-      {
-        ActiveButton(SmallString::from_format(ICON_FA_MAP "{}", rich_presence_string), false, false,
-                     LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
-      }
-      else
-      {
-        ActiveButton(FSUI_ICONSTR(ICON_FA_MAP, "Rich presence inactive or unsupported."), false, false,
-                     LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
-      }
-
-      ImGui::PopStyleColor();
-    }
-    else
-    {
-      ActiveButton(FSUI_ICONSTR(ICON_FA_BAN, "Game not loaded or no RetroAchievements available."), false, false,
-                   LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
-    }
-  }
-
-  EndMenuButtons();
-}
-
 void FullscreenUI::DrawAdvancedSettingsPage()
 {
   SettingsInterface* bsi = GetEditingSettingsInterface();
@@ -5164,7 +4983,7 @@ void FullscreenUI::DrawAdvancedSettingsPage()
                     FSUI_CSTR("Logging"), "LogToConsole", Settings::DEFAULT_LOG_TO_CONSOLE);
   DrawToggleSetting(bsi, FSUI_CSTR("Log To Debug Console"),
                     FSUI_CSTR("Logs messages to the debug console where supported."), "Logging", "LogToDebug", false);
-  DrawToggleSetting(bsi, FSUI_CSTR("Log To File"), FSUI_CSTR("Logs messages to duckstation.log in the user directory."),
+  DrawToggleSetting(bsi, FSUI_CSTR("Log To File"), FSUI_CSTR("Logs messages to davstation.log in the user directory."),
                     "Logging", "LogToFile", false);
 
   MenuHeading(FSUI_CSTR("Debugging Settings"));
@@ -5399,16 +5218,6 @@ void FullscreenUI::DrawPauseMenu()
           SwitchToGameSettings();
         }
 
-        if (ActiveButton(FSUI_ICONSTR(ICON_FA_TROPHY, "Achievements"), false,
-                         Achievements::HasAchievementsOrLeaderboards()))
-        {
-          // skip second menu and go straight to cheevos if there's no lbs
-          if (!Achievements::HasLeaderboards())
-            OpenAchievementsWindow();
-          else
-            OpenPauseSubMenu(PauseSubMenu::Achievements);
-        }
-
         if (ActiveButton(FSUI_ICONSTR(ICON_FA_CAMERA, "Save Screenshot"), false))
         {
           System::SaveScreenshot();
@@ -5454,18 +5263,6 @@ void FullscreenUI::DrawPauseMenu()
       }
       break;
 
-      case PauseSubMenu::Achievements:
-      {
-        if (ActiveButton(FSUI_ICONSTR(ICON_FA_BACKWARD, "Back To Pause Menu"), false) || WantsToCloseMenu())
-          OpenPauseSubMenu(PauseSubMenu::None);
-
-        if (DefaultActiveButton(FSUI_ICONSTR(ICON_FA_TROPHY, "Achievements"), false))
-          OpenAchievementsWindow();
-
-        if (ActiveButton(FSUI_ICONSTR(ICON_FA_STOPWATCH, "Leaderboards"), false))
-          OpenLeaderboardsWindow();
-      }
-      break;
     }
 
     EndMenuButtons();
@@ -7025,18 +6822,18 @@ void FullscreenUI::DrawAboutWindow()
 {
   ImGui::SetNextWindowSize(LayoutScale(1000.0f, 540.0f));
   ImGui::SetNextWindowPos(ImGui::GetIO().DisplaySize * 0.5f, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-  ImGui::OpenPopup(FSUI_CSTR("About DuckStation"));
+  ImGui::OpenPopup(FSUI_CSTR("About DavStation"));
 
   ImGui::PushFont(g_large_font);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(30.0f, 30.0f));
 
-  if (ImGui::BeginPopupModal(FSUI_CSTR("About DuckStation"), &s_about_window_open,
+  if (ImGui::BeginPopupModal(FSUI_CSTR("About DavStation"), &s_about_window_open,
                              ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize))
   {
     ImGui::TextWrapped("%s",
-                       FSUI_CSTR("DuckStation is a free and open-source simulator/emulator of the Sony PlayStation(TM) "
-                                 "console, focusing on playability, speed, and long-term maintainability."));
+                       FSUI_CSTR("DavStation is a free and open-source PlayStation(TM) emulator, based on DuckStation by "
+                                 "Connor McLaughlin (Stenzek), licensed under the GPL-3.0."));
     ImGui::NewLine();
     ImGui::TextWrapped(FSUI_CSTR("Version: %s"), g_scm_tag_str);
     ImGui::NewLine();
@@ -7051,8 +6848,8 @@ void FullscreenUI::DrawAboutWindow()
 
     BeginMenuButtons();
     if (ActiveButton(FSUI_ICONSTR(ICON_FA_GLOBE, "GitHub Repository"), false))
-      ExitFullscreenAndOpenURL("https://github.com/stenzek/duckstation/");
-    if (ActiveButton(FSUI_ICONSTR(ICON_FA_PEOPLE_CARRY, "Contributor List"), false))
+      ExitFullscreenAndOpenURL("https://github.com/djparentx/DavStation");
+    if (ActiveButton(FSUI_ICONSTR(ICON_FA_PEOPLE_CARRY, "DuckStation Contributors"), false))
       ExitFullscreenAndOpenURL("https://github.com/stenzek/duckstation/blob/master/CONTRIBUTORS.md");
 
     if (ActiveButton(FSUI_ICONSTR(ICON_FA_WINDOW_CLOSE, "Close"), false) || WantsToCloseMenu())
@@ -7072,74 +6869,6 @@ void FullscreenUI::DrawAboutWindow()
 
   ImGui::PopStyleVar(2);
   ImGui::PopFont();
-}
-
-void FullscreenUI::OpenAchievementsWindow()
-{
-  if (!Achievements::IsActive())
-  {
-    Host::AddKeyedOSDMessage("achievements_disabled", FSUI_STR("Achievements are not enabled."),
-                             Host::OSD_INFO_DURATION);
-    return;
-  }
-
-  if (!System::IsValid() || !Initialize())
-    return;
-
-  if (!Achievements::HasAchievements() || !Achievements::PrepareAchievementsWindow())
-  {
-    ShowToast(std::string(), FSUI_STR("This game has no achievements."));
-    return;
-  }
-
-  if (s_current_main_window != MainWindowType::PauseMenu)
-  {
-    PauseForMenuOpen(false);
-    ForceKeyNavEnabled();
-  }
-
-  s_current_main_window = MainWindowType::Achievements;
-  QueueResetFocus(FocusResetType::ViewChanged);
-  FixStateIfPaused();
-}
-
-bool FullscreenUI::IsAchievementsWindowOpen()
-{
-  return (s_current_main_window == MainWindowType::Achievements);
-}
-
-void FullscreenUI::OpenLeaderboardsWindow()
-{
-  if (!Achievements::IsActive())
-  {
-    Host::AddKeyedOSDMessage("achievements_disabled", FSUI_STR("Leaderboards are not enabled."),
-                             Host::OSD_INFO_DURATION);
-    return;
-  }
-
-  if (!System::IsValid() || !Initialize())
-    return;
-
-  if (!Achievements::HasLeaderboards() || !Achievements::PrepareLeaderboardsWindow())
-  {
-    ShowToast(std::string(), FSUI_STR("This game has no leaderboards."));
-    return;
-  }
-
-  if (s_current_main_window != MainWindowType::PauseMenu)
-  {
-    PauseForMenuOpen(false);
-    ForceKeyNavEnabled();
-  }
-
-  s_current_main_window = MainWindowType::Leaderboards;
-  QueueResetFocus(FocusResetType::ViewChanged);
-  FixStateIfPaused();
-}
-
-bool FullscreenUI::IsLeaderboardsWindowOpen()
-{
-  return (s_current_main_window == MainWindowType::Leaderboards);
 }
 
 #endif // __ANDROID__
@@ -7223,7 +6952,7 @@ TRANSLATE_NOOP("FullscreenUI", "9x (18x Speed)");
 TRANSLATE_NOOP("FullscreenUI", "9x (for 4K)");
 TRANSLATE_NOOP("FullscreenUI", "A resume save state created at %s was found.\n\nDo you want to load this save and continue?");
 TRANSLATE_NOOP("FullscreenUI", "About");
-TRANSLATE_NOOP("FullscreenUI", "About DuckStation");
+TRANSLATE_NOOP("FullscreenUI", "About DavStation");
 TRANSLATE_NOOP("FullscreenUI", "Account");
 TRANSLATE_NOOP("FullscreenUI", "Accurate Blending");
 TRANSLATE_NOOP("FullscreenUI", "Achievement Notifications");
@@ -7303,7 +7032,7 @@ TRANSLATE_NOOP("FullscreenUI", "Completely exits the application, returning you 
 TRANSLATE_NOOP("FullscreenUI", "Configuration");
 TRANSLATE_NOOP("FullscreenUI", "Confirm Power Off");
 TRANSLATE_NOOP("FullscreenUI", "Console Settings");
-TRANSLATE_NOOP("FullscreenUI", "Contributor List");
+TRANSLATE_NOOP("FullscreenUI", "DuckStation Contributors");
 TRANSLATE_NOOP("FullscreenUI", "Controller Port {}");
 TRANSLATE_NOOP("FullscreenUI", "Controller Port {} Macros");
 TRANSLATE_NOOP("FullscreenUI", "Controller Port {} Settings");
@@ -7355,7 +7084,7 @@ TRANSLATE_NOOP("FullscreenUI", "Determines the emulated hardware type.");
 TRANSLATE_NOOP("FullscreenUI", "Determines the format that screenshots will be saved/compressed with.");
 TRANSLATE_NOOP("FullscreenUI", "Determines the position on the screen when black borders must be added.");
 TRANSLATE_NOOP("FullscreenUI", "Determines the rotation of the simulated TV screen.");
-TRANSLATE_NOOP("FullscreenUI", "Determines the size of screenshots created by DuckStation.");
+TRANSLATE_NOOP("FullscreenUI", "Determines the size of screenshots created by DavStation.");
 TRANSLATE_NOOP("FullscreenUI", "Determines whether a prompt will be displayed to confirm shutting down the emulator/game when the hotkey is pressed.");
 TRANSLATE_NOOP("FullscreenUI", "Determines which algorithm is used to convert interlaced frames to progressive for display on your system.");
 TRANSLATE_NOOP("FullscreenUI", "Device Settings");
@@ -7378,7 +7107,7 @@ TRANSLATE_NOOP("FullscreenUI", "Downsamples the rendered image prior to displayi
 TRANSLATE_NOOP("FullscreenUI", "Downsampling");
 TRANSLATE_NOOP("FullscreenUI", "Downsampling Display Scale");
 TRANSLATE_NOOP("FullscreenUI", "Duck icon by icons8 (https://icons8.com/icon/74847/platforms.undefined.short-title)");
-TRANSLATE_NOOP("FullscreenUI", "DuckStation is a free and open-source simulator/emulator of the Sony PlayStation(TM) console, focusing on playability, speed, and long-term maintainability.");
+TRANSLATE_NOOP("FullscreenUI", "DavStation is a free and open-source PlayStation(TM) emulator, based on DuckStation by Connor McLaughlin (Stenzek), licensed under the GPL-3.0.");
 TRANSLATE_NOOP("FullscreenUI", "Dump Replaceable VRAM Writes");
 TRANSLATE_NOOP("FullscreenUI", "Emulation Settings");
 TRANSLATE_NOOP("FullscreenUI", "Emulation Speed");
@@ -7415,7 +7144,7 @@ TRANSLATE_NOOP("FullscreenUI", "Error");
 TRANSLATE_NOOP("FullscreenUI", "Execution Mode");
 TRANSLATE_NOOP("FullscreenUI", "Exit");
 TRANSLATE_NOOP("FullscreenUI", "Exit And Save State");
-TRANSLATE_NOOP("FullscreenUI", "Exit DuckStation");
+TRANSLATE_NOOP("FullscreenUI", "Exit DavStation");
 TRANSLATE_NOOP("FullscreenUI", "Exit Without Saving");
 TRANSLATE_NOOP("FullscreenUI", "Exits Big Picture mode, returning to the desktop interface.");
 TRANSLATE_NOOP("FullscreenUI", "Expansion Mode");
@@ -7516,7 +7245,7 @@ TRANSLATE_NOOP("FullscreenUI", "Login token generated on {}");
 TRANSLATE_NOOP("FullscreenUI", "Logout");
 TRANSLATE_NOOP("FullscreenUI", "Logs BIOS calls to printf(). Not all games contain debugging messages.");
 TRANSLATE_NOOP("FullscreenUI", "Logs in to RetroAchievements.");
-TRANSLATE_NOOP("FullscreenUI", "Logs messages to duckstation.log in the user directory.");
+TRANSLATE_NOOP("FullscreenUI", "Logs messages to davstation.log in the user directory.");
 TRANSLATE_NOOP("FullscreenUI", "Logs messages to the console window.");
 TRANSLATE_NOOP("FullscreenUI", "Logs messages to the debug console where supported.");
 TRANSLATE_NOOP("FullscreenUI", "Logs out of RetroAchievements.");
@@ -7810,9 +7539,6 @@ TRANSLATE_NOOP("FullscreenUI", "Value: {} | Default: {} | Minimum: {} | Maximum:
 TRANSLATE_NOOP("FullscreenUI", "Vertex Cache");
 TRANSLATE_NOOP("FullscreenUI", "Vertical Sync (VSync)");
 TRANSLATE_NOOP("FullscreenUI", "WARNING: Your game is still saving to the memory card. Continuing to {0} may IRREVERSIBLY DESTROY YOUR MEMORY CARD. We recommend resuming your game and waiting 5 seconds for it to finish saving.\n\nDo you want to {0} anyway?");
-TRANSLATE_NOOP("FullscreenUI", "When enabled and logged in, DuckStation will scan for achievements on startup.");
-TRANSLATE_NOOP("FullscreenUI", "When enabled, DuckStation will assume all achievements are locked and not send any unlock notifications to the server.");
-TRANSLATE_NOOP("FullscreenUI", "When enabled, DuckStation will list achievements from unofficial sets. These achievements are not tracked by RetroAchievements.");
 TRANSLATE_NOOP("FullscreenUI", "When enabled, each session will behave as if no achievements have been unlocked.");
 TRANSLATE_NOOP("FullscreenUI", "When enabled, memory cards and controllers will be overwritten when save states are loaded.");
 TRANSLATE_NOOP("FullscreenUI", "When enabled, the minimum supported output latency will be used for the host API.");

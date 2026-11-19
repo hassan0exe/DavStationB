@@ -389,9 +389,9 @@ void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, float 
       text.format("Present: {:.2f}ms avg, {:.2f}ms max", System::GetPresentAverageTime(),
                   System::GetPresentMaximumTime());
       DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
-    }
       text.format("GPU sync waits: {:.2f}ms/frame", System::GetSyncWaitAverageTime());
       DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
+    }
     if (g_settings.display_show_status_indicators)
     {
       const bool rewinding = System::IsRewinding();
