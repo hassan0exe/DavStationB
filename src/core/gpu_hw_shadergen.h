@@ -21,6 +21,9 @@ public:
                                           GPU_HW::BatchTextureMode texture_mode, GPUTextureFilter texture_filtering,
                                           bool uv_limits, bool force_round_texcoords, bool dithering, bool interlacing,
                                           bool check_mask, bool use_rov, bool use_rov_depth, bool rov_depth_test);
+  std::string GenerateMixedBatchVertexShader(bool uv_limits, bool force_round_texcoords);
+  std::string GenerateMixedBatchFragmentShader(bool uv_limits, bool force_round_texcoords, bool dithering,
+                                               bool interlacing, bool check_mask);
   std::string GenerateWireframeGeometryShader();
   std::string GenerateWireframeFragmentShader();
   std::string GenerateVRAMReadFragmentShader();

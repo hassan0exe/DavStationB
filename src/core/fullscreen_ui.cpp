@@ -4387,6 +4387,12 @@ void FullscreenUI::DrawDisplaySettingsPage()
       FSUI_CSTR("Runs the software renderer in parallel for VRAM readbacks. On some systems, this may result "
                 "in greater performance."),
       "GPU", "UseSoftwareRendererForReadbacks", false);
+
+    DrawToggleSetting(
+      bsi, FSUI_CSTR("Mixed Batches"),
+      FSUI_CSTR("Draws primitives with different texture and transparency modes together, using framebuffer fetch. "
+                "Far fewer draw calls on GPUs that support it. Turn off to compare against the standard path."),
+      "GPU", "MixedBatches", true);
   }
 
   DrawToggleSetting(

@@ -86,6 +86,14 @@ private:
     TEXPAGE_DIRTY_WRITTEN_RECT = (1 << 1),
   };
 
+  // Per-primitive flags in BatchVertex::texpage (bits 14/15 of the draw mode register are unused), read by the
+  // mixed batch shaders. The other shaders ignore them.
+  enum : u32
+  {
+    TEXPAGE_FLAG_TEXTURED = (1u << 14),
+    TEXPAGE_FLAG_SEMITRANSPARENT = (1u << 15),
+  };
+
   static_assert(GPUDevice::MIN_TEXEL_BUFFER_ELEMENTS >= (VRAM_WIDTH * VRAM_HEIGHT));
 
   struct BatchVertex
@@ -160,6 +168,7 @@ private:
                                 u8 interlacing, u8 check_mask);
   GPUPipeline* CompileBatchPipeline(u8 depth_test, u8 transparency_mode, u8 render_mode, u8 texture_mode,
                                     u8 dithering, u8 interlacing, u8 check_mask);
+  GPUPipeline* GetMixedBatchPipeline(u8 sprite, u8 dithering, u8 interlacing, u8 check_mask);
 
   void LoadVertices();
 
@@ -227,7 +236,7 @@ private:
                                   u32 height);
 
   /// Expands a line into two triangles.
-  void DrawLine(const GSVector4 bounds, u32 col0, u32 col1, float depth);
+  void DrawLine(const GSVector4 bounds, u32 col0, u32 col1, float depth, u32 texpage);
 
   /// Handles quads with flipped texture coordinate directions.
   void HandleFlippedQuadTextureCoordinates(BatchVertex* vertices);
@@ -295,6 +304,7 @@ private:
   bool m_depth_was_copied : 1 = false;
   bool m_texture_window_active : 1 = false;
   bool m_rov_active : 1 = false;
+  bool m_allow_mixed_batches : 1 = false;
 
   u8 m_texpage_dirty = 0;
 
@@ -345,6 +355,11 @@ private:
   DimensionalArray<std::unique_ptr<GPUShader>, 2, 2, 2> m_batch_vertex_shaders{};
   // [depth_test][render_mode][transparency_mode][texture_mode][check_mask][dithering][interlacing]
   DimensionalArray<std::unique_ptr<GPUShader>, 2, 2, 2, NUM_TEXTURE_MODES, 5, 5, 2> m_batch_fragment_shaders{};
+
+  // Mixed batches: [sprite][dithering][interlacing][check_mask]
+  DimensionalArray<std::unique_ptr<GPUPipeline>, 2, 2, 2, 2> m_mixed_batch_pipelines{};
+  std::array<std::unique_ptr<GPUShader>, 2> m_mixed_batch_vertex_shaders{};
+  DimensionalArray<std::unique_ptr<GPUShader>, 2, 2, 2, 2> m_mixed_batch_fragment_shaders{};
   std::unique_ptr<GPU_HW_ShaderGen> m_batch_shadergen;
   GPUTexture::Format m_batch_depth_buffer_format = GPUTexture::Format::Unknown;
   bool m_batch_per_sample_shading = false;

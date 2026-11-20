@@ -1228,6 +1228,361 @@ float3 SampleVRAM24(uint2 icoords)
   return ss.str();
 }
 
+std::string GPU_HW_ShaderGen::GenerateMixedBatchVertexShader(bool uv_limits, bool force_round_texcoords)
+{
+  // Mixed batches: texture mode and transparency vary per primitive, read from the texpage attribute.
+  std::stringstream ss;
+  WriteHeader(ss);
+  DefineMacro(ss, "UV_LIMITS", uv_limits);
+  DefineMacro(ss, "FORCE_ROUND_TEXCOORDS", force_round_texcoords);
+
+  WriteCommonFunctions(ss);
+  WriteBatchUniformBuffer(ss);
+
+  if (uv_limits)
+  {
+    DeclareVertexEntryPoint(
+      ss, {"float4 a_pos", "float4 a_col0", "uint a_texcoord", "uint a_texpage", "float4 a_uv_limits"}, 1, 1,
+      {{"nointerpolation", "uint4 v_texpage"}, {"nointerpolation", "uint v_mode"},
+       {"nointerpolation", "float4 v_uv_limits"}},
+      false, "", UsingMSAA(), UsingPerSampleShading(), m_disable_color_perspective);
+  }
+  else
+  {
+    DeclareVertexEntryPoint(ss, {"float4 a_pos", "float4 a_col0", "uint a_texcoord", "uint a_texpage"}, 1, 1,
+                            {{"nointerpolation", "uint4 v_texpage"}, {"nointerpolation", "uint v_mode"}}, false, "",
+                            UsingMSAA(), UsingPerSampleShading(), m_disable_color_perspective);
+  }
+
+  ss << R"(
+{
+  float vertex_offset = (RESOLUTION_SCALE == 1u) ? 0.5 : 0.0;
+
+  // 0..+1023 -> -1..1
+  float pos_x = ((a_pos.x + vertex_offset) / 512.0) - 1.0;
+  float pos_y = ((a_pos.y + vertex_offset) / -256.0) + 1.0;
+  float pos_z = a_pos.z;
+  float pos_w = a_pos.w;
+
+#if API_OPENGL || API_OPENGL_ES
+  // 0..1 to -1..1 depth range.
+  pos_z = (pos_z * 2.0) - 1.0;
+#endif
+
+  // NDC space Y flip in Vulkan.
+#if API_OPENGL || API_OPENGL_ES || API_VULKAN
+  pos_y = -pos_y;
+#endif
+
+  v_pos = float4(pos_x * pos_w, pos_y * pos_w, pos_z * pos_w, pos_w);
+
+  v_col0 = a_col0;
+  v_mode = a_texpage;
+
+  // Texture mode bits 7-8: 0 = 4-bit, 1 = 8-bit, 2/3 = 16-bit direct.
+  bool palette = (((a_texpage >> 7) & 3u) < 2u);
+
+  v_tex0 = float2(uint2(a_texcoord & 0xFFFFu, a_texcoord >> 16));
+  if (!palette)
+    v_tex0 *= float(RESOLUTION_SCALE);
+
+  // base_x,base_y,palette_x,palette_y
+  v_texpage.x = (a_texpage & 15u) * 64u;
+  v_texpage.y = ((a_texpage >> 4) & 1u) * 256u;
+  v_texpage.z = ((a_texpage >> 16) & 63u) * 16u;
+  v_texpage.w = ((a_texpage >> 22) & 511u);
+
+  #if UV_LIMITS
+    v_uv_limits = a_uv_limits * 255.0;
+    if (palette)
+    {
+      #if FORCE_ROUND_TEXCOORDS
+        v_uv_limits.zw += 0.5;
+      #endif
+    }
+    else
+    {
+      v_uv_limits *= float(RESOLUTION_SCALE);
+      v_uv_limits.zw += float(RESOLUTION_SCALE - 1u);
+    }
+  #endif
+}
+)";
+
+  return ss.str();
+}
+
+std::string GPU_HW_ShaderGen::GenerateMixedBatchFragmentShader(bool uv_limits, bool force_round_texcoords,
+                                                               bool dithering, bool interlacing, bool check_mask)
+{
+  // Mixed batches: same results as the per-mode batch shaders with shader blending (framebuffer fetch), but the
+  // texture mode and transparency are chosen per primitive from v_mode (the texpage attribute):
+  //   bits 5-6 transparency mode, bits 7-8 texture mode, bit 14 textured, bit 15 semi-transparency enabled.
+  std::stringstream ss;
+  WriteHeader(ss, false);
+  DefineMacro(ss, "CHECK_MASK_BIT", check_mask);
+  DefineMacro(ss, "DITHERING", dithering);
+  DefineMacro(ss, "DITHERING_SCALED", m_scaled_dithering);
+  DefineMacro(ss, "DEBANDING", m_true_color && m_debanding);
+  DefineMacro(ss, "INTERLACING", interlacing);
+  DefineMacro(ss, "TRUE_COLOR", m_true_color);
+  DefineMacro(ss, "UV_LIMITS", uv_limits);
+  DefineMacro(ss, "FORCE_ROUND_TEXCOORDS", force_round_texcoords);
+  DefineMacro(ss, "UPSCALED", m_resolution_scale > 1);
+
+  WriteCommonFunctions(ss);
+  WriteBatchUniformBuffer(ss);
+  DeclareTexture(ss, "samp0", 0);
+
+  if (m_glsl)
+    ss << "CONSTANT int[16] s_dither_values = int[16]( ";
+  else
+    ss << "CONSTANT int s_dither_values[] = {";
+  for (u32 i = 0; i < 16; i++)
+  {
+    if (i > 0)
+      ss << ", ";
+    ss << DITHER_MATRIX[i / 4][i % 4];
+  }
+  if (m_glsl)
+    ss << " );\n";
+  else
+    ss << "};\n";
+
+  ss << R"(
+uint3 ApplyDithering(uint2 coord, uint3 icol)
+{
+  #if DITHERING_SCALED
+    uint2 fc = coord & uint2(3u, 3u);
+  #else
+    uint2 fc = (coord / uint2(RESOLUTION_SCALE, RESOLUTION_SCALE)) & uint2(3u, 3u);
+  #endif
+  int offset = s_dither_values[fc.y * 4u + fc.x];
+
+  #if !TRUE_COLOR
+    return uint3(clamp((int3(icol) + int3(offset, offset, offset)) >> 3, 0, 31));
+  #else
+    return uint3(clamp(int3(icol) + int3(offset, offset, offset), 0, 255));
+  #endif
+}
+
+CONSTANT float4 TRANSPARENT_PIXEL_COLOR = float4(0.0, 0.0, 0.0, 0.0);
+
+uint2 ApplyTextureWindow(uint2 coords)
+{
+  uint x = (uint(coords.x) & u_texture_window_and.x) | u_texture_window_or.x;
+  uint y = (uint(coords.y) & u_texture_window_and.y) | u_texture_window_or.y;
+  return uint2(x, y);
+}
+
+uint2 FloatToIntegerCoords(float2 coords)
+{
+  return uint2((RESOLUTION_SCALE == 1u || FORCE_ROUND_TEXCOORDS != 0) ? roundEven(coords) : floor(coords));
+}
+
+float4 SampleFromVRAM(uint4 texpage, float2 coords, uint tmode)
+{
+  if (tmode < 2u)
+  {
+    uint2 icoord = ApplyTextureWindow(FloatToIntegerCoords(coords));
+
+    uint2 vicoord;
+    if (tmode == 0u)
+    {
+      // 4bit will never wrap, since it's in the last texpage row.
+      vicoord = uint2(texpage.x + (icoord.x / 4u), texpage.y + icoord.y);
+    }
+    else
+    {
+      // 8bit can wrap in the X direction.
+      vicoord = uint2((texpage.x + (icoord.x / 2u)) & 0x3FFu, texpage.y + icoord.y);
+    }
+
+    // load colour/palette
+    float4 texel = LOAD_TEXTURE(samp0, int2(vicoord * RESOLUTION_SCALE), 0);
+    uint vram_value = RGBA8ToRGBA5551(texel);
+
+    // apply palette
+    uint2 palette_icoord;
+    if (tmode == 0u)
+    {
+      uint subpixel = icoord.x & 3u;
+      uint palette_index = (vram_value >> (subpixel * 4u)) & 0x0Fu;
+      palette_icoord = uint2((texpage.z + palette_index), texpage.w);
+    }
+    else
+    {
+      uint subpixel = icoord.x & 1u;
+      uint palette_index = (vram_value >> (subpixel * 8u)) & 0xFFu;
+      palette_icoord = uint2(((texpage.z + palette_index) & 0x3FFu), texpage.w);
+    }
+
+    return LOAD_TEXTURE(samp0, int2(palette_icoord * RESOLUTION_SCALE), 0);
+  }
+  else
+  {
+    // Direct texturing - usually render-to-texture effects.
+    uint2 vicoord;
+    #if !UPSCALED
+      uint2 icoord = ApplyTextureWindow(FloatToIntegerCoords(coords));
+      vicoord = (texpage.xy + icoord) & uint2(1023, 511);
+    #else
+      float2 ncoords = coords / float(RESOLUTION_SCALE);
+      float2 nfpart = frac(ncoords);
+      uint2 nicoord = ApplyTextureWindow(uint2(floor(ncoords)));
+      uint2 nvicoord = (texpage.xy + nicoord) & uint2(1023, 511);
+      coords = (float2(nvicoord) + nfpart) * float(RESOLUTION_SCALE);
+      vicoord = uint2(floor(coords));
+    #endif
+
+    return LOAD_TEXTURE(samp0, int2(vicoord), 0);
+  }
+}
+
+float3 ApplyDebanding(float2 frag_coord)
+{
+#if DEBANDING
+  float ditherc = dot(vec2(171.0, 231.0), frag_coord);
+  float3 dither = float3(ditherc, ditherc, ditherc);
+  dither = fract(dither / float3(103.0, 71.0, 97.0));
+  return (dither - 0.5) / 255.0;
+#else
+  return float3(0.0, 0.0, 0.0);
+#endif
+}
+)";
+
+  if (uv_limits)
+  {
+    DeclareFragmentEntryPoint(ss, 1, 1,
+                              {{"nointerpolation", "uint4 v_texpage"},
+                               {"nointerpolation", "uint v_mode"},
+                               {"nointerpolation", "float4 v_uv_limits"}},
+                              true, 1, false, false, UsingMSAA(), UsingPerSampleShading(), false,
+                              m_disable_color_perspective, true, false);
+  }
+  else
+  {
+    DeclareFragmentEntryPoint(ss, 1, 1, {{"nointerpolation", "uint4 v_texpage"}, {"nointerpolation", "uint v_mode"}},
+                              true, 1, false, false, UsingMSAA(), UsingPerSampleShading(), false,
+                              m_disable_color_perspective, true, false);
+  }
+
+  ss << R"(
+{
+  uint3 vertcol = uint3(v_col0.rgb * float3(255.0, 255.0, 255.0) + ApplyDebanding(v_pos.xy));
+  uint2 fragpos = uint2(v_pos.xy);
+
+  bool textured = ((v_mode & 0x4000u) != 0u);
+  bool transparency = ((v_mode & 0x8000u) != 0u);
+  uint transparency_mode = (v_mode >> 5) & 3u;
+
+  bool semitransparent;
+  uint3 icolor;
+  float oalpha;
+
+  #if INTERLACING
+    if ((fragpos.y & 1u) == u_interlaced_displayed_field)
+      discard;
+  #endif
+
+  if (textured)
+  {
+    float4 texcol;
+    #if UV_LIMITS
+      texcol = SampleFromVRAM(v_texpage, clamp(v_tex0, v_uv_limits.xy, v_uv_limits.zw), (v_mode >> 7) & 3u);
+    #else
+      texcol = SampleFromVRAM(v_texpage, v_tex0, (v_mode >> 7) & 3u);
+    #endif
+    if (VECTOR_EQ(texcol, TRANSPARENT_PIXEL_COLOR))
+      discard;
+
+    semitransparent = (texcol.a >= 0.5);
+
+    #if !TRUE_COLOR
+      icolor = uint3(texcol.rgb * float3(255.0, 255.0, 255.0)) >> 3;
+      icolor = (icolor * vertcol) >> 4;
+      #if DITHERING
+        icolor = ApplyDithering(fragpos, icolor);
+      #else
+        icolor = min(icolor >> 3, uint3(31u, 31u, 31u));
+      #endif
+    #else
+      icolor = uint3(texcol.rgb * float3(255.0, 255.0, 255.0) + ApplyDebanding(v_pos.xy));
+      icolor = (icolor * vertcol) >> 7;
+      #if DITHERING
+        icolor = ApplyDithering(fragpos, icolor);
+      #else
+        icolor = min(icolor, uint3(255u, 255u, 255u));
+      #endif
+    #endif
+
+    oalpha = float(u_set_mask_while_drawing ? 1 : int(semitransparent));
+  }
+  else
+  {
+    // All pixels are semitransparent for untextured polygons.
+    semitransparent = true;
+    icolor = vertcol;
+
+    #if DITHERING
+      icolor = ApplyDithering(fragpos, icolor);
+    #else
+      #if !TRUE_COLOR
+        icolor >>= 3;
+      #endif
+    #endif
+
+    // However, the mask bit is cleared if set mask bit is false.
+    oalpha = float(u_set_mask_while_drawing);
+  }
+
+  float4 bg_col = LAST_FRAG_COLOR;
+  #if CHECK_MASK_BIT
+    if (bg_col.a != 0.0)
+      discard;
+  #endif
+
+  // Work in normalized space for true colour, matches HW blend.
+  float4 fg_col = float4(float3(icolor), oalpha);
+  #if TRUE_COLOR
+    fg_col.rgb /= 255.0;
+  #else
+    bg_col.rgb = roundEven(bg_col.rgb * 31.0);
+  #endif
+
+  if (transparency && semitransparent)
+  {
+    o_col0.a = fg_col.a;
+    if (transparency_mode == 0u) // Half BG + Half FG.
+      o_col0.rgb = (bg_col.rgb * 0.5) + (fg_col.rgb * 0.5);
+    else if (transparency_mode == 1u) // BG + FG
+      o_col0.rgb = bg_col.rgb + fg_col.rgb;
+    else if (transparency_mode == 2u) // BG - FG
+      o_col0.rgb = bg_col.rgb - fg_col.rgb;
+    else // BG + 1/4 FG.
+      o_col0.rgb = bg_col.rgb + (fg_col.rgb * 0.25);
+
+    // 16-bit truncation.
+    #if !TRUE_COLOR
+      o_col0.rgb = floor(o_col0.rgb);
+    #endif
+  }
+  else
+  {
+    o_col0 = fg_col;
+  }
+
+  // Normalize for non-true-color.
+  #if !TRUE_COLOR
+    o_col0.rgb /= 31.0;
+  #endif
+}
+)";
+
+  return ss.str();
+}
+
 std::string GPU_HW_ShaderGen::GenerateWireframeGeometryShader()
 {
   std::stringstream ss;
