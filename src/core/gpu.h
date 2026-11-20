@@ -105,6 +105,7 @@ public:
   void GetStatsString(SmallStringBase& str);
   void GetMemoryStatsString(SmallStringBase& str);
   void GetFlushStatsString(SmallStringBase& str);
+  void GetTransitionStatsString(SmallStringBase& str);
   void ResetStatistics();
   void UpdateStatistics(u32 frame_count);
 
@@ -716,6 +717,13 @@ protected:
   std::array<u32, static_cast<size_t>(FlushReason::Count)> m_flush_stats = {};
   u32 m_flush_two_pass_count = 0;
   u32 m_flush_two_pass_stat = 0;
+
+  // Batch-break diagnostics: texture/transparency state changes between batches, top 3 shown per vsync.
+  // State index = texture mode (0-6) * 5 + transparency mode (0-4).
+  static constexpr u32 NUM_BATCH_STATES = 7 * 5;
+  std::array<u32, NUM_BATCH_STATES * NUM_BATCH_STATES> m_transition_counts = {};
+  std::array<u32, 3> m_transition_top_key = {};
+  std::array<u32, 3> m_transition_top_stat = {};
 
 private:
   bool CompileDisplayPipelines(bool display, bool deinterlace, bool chroma_smoothing);

@@ -290,6 +290,9 @@ void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, float 
 
       g_gpu->GetFlushStatsString(text);
       DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
+
+      g_gpu->GetTransitionStatsString(text);
+      DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
     }
 
     if (g_settings.display_show_resolution)

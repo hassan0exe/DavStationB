@@ -3396,7 +3396,14 @@ void GPU_HW::DispatchRenderCommand()
   const GPUTransparencyMode transparency_mode =
     rc.transparency_enable ? m_draw_mode.mode_reg.transparency_mode : GPUTransparencyMode::Disabled;
   const bool dithering_enable = (!m_true_color && rc.IsDitheringEnabled()) ? m_GPUSTAT.dither_enable : false;
-  if (false && texture_mode != m_batch.texture_mode)
+  if (m_batch_index_count > 0 &&
+      (texture_mode != m_batch.texture_mode || transparency_mode != m_batch.transparency_mode))
+  {
+    const u32 from = static_cast<u32>(m_batch.texture_mode) * 5 + static_cast<u32>(m_batch.transparency_mode);
+    const u32 to = static_cast<u32>(texture_mode) * 5 + static_cast<u32>(transparency_mode);
+    m_transition_counts[from * NUM_BATCH_STATES + to]++;
+  }
+  if (texture_mode != m_batch.texture_mode)
     FlushRenderFor(FlushReason::TexMode);
   else if (transparency_mode != m_batch.transparency_mode)
     FlushRenderFor(FlushReason::Blend);
