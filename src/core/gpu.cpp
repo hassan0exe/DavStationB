@@ -1006,7 +1006,7 @@ void GPU::CRTCTickEvent(TickCount ticks)
 
         // flush any pending draws and "scan out" the image
         // TODO: move present in here I guess
-        FlushRender();
+        FlushRenderFor(FlushReason::Vblank);
         UpdateDisplay();
         frame_done = true;
 
@@ -1730,7 +1730,7 @@ void GPU::SetTextureWindow(u32 value)
   if (m_draw_mode.texture_window_value == value)
     return;
 
-  FlushRender();
+  FlushRenderFor(FlushReason::TexWindow);
 
   const u8 mask_x = Truncate8(value & UINT32_C(0x1F));
   const u8 mask_y = Truncate8((value >> 5) & UINT32_C(0x1F));
@@ -1976,7 +1976,7 @@ void GPU::SetDisplayTexture(GPUTexture* texture, GPUTexture* depth_buffer, s32 v
 
 bool GPU::PresentDisplay()
 {
-  FlushRender();
+  FlushRenderFor(FlushReason::Vblank);
 
   GSVector4i display_rect;
   GSVector4i draw_rect;
@@ -2975,9 +2975,29 @@ void GPU::GetMemoryStatsString(SmallStringBase& str)
              m_stats.host_num_uploads);
 }
 
+void GPU::GetFlushStatsString(SmallStringBase& str)
+{
+  static constexpr std::array<const char*, static_cast<size_t>(FlushReason::Count)> names = {
+    {"other", "texmode", "blend", "revblend", "dither", "texpage", "palette", "texwin", "sprite", "depth", "buffull",
+     "area", "offset", "mask", "fill", "vramw", "vramr", "vramc", "vblank"}};
+
+  u32 total = 0;
+  for (const u32 count : m_flush_stats)
+    total += count;
+
+  str.format("{} batches | {} 2-pass", total, m_flush_two_pass_stat);
+  for (size_t i = 0; i < names.size(); i++)
+  {
+    if (m_flush_stats[i] != 0)
+      str.append_format(" | {} {}", m_flush_stats[i], names[i]);
+  }
+}
+
 void GPU::ResetStatistics()
 {
   m_counters = {};
+  m_flush_counts = {};
+  m_flush_two_pass_count = 0;
   g_gpu_device->ResetStatistics();
 }
 
@@ -3009,5 +3029,8 @@ void GPU::UpdateStatistics(u32 frame_count)
 #undef UPDATE_GPU_STAT
 #undef UPDATE_COUNTER
 
+  for (size_t i = 0; i < m_flush_counts.size(); i++)
+    m_flush_stats[i] = (m_flush_counts[i] + round) / frame_count;
+  m_flush_two_pass_stat = (m_flush_two_pass_count + round) / frame_count;
   ResetStatistics();
 }

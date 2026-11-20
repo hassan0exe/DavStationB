@@ -247,7 +247,7 @@ bool GPU::HandleSetDrawingAreaTopLeftCommand()
   DEBUG_LOG("Set drawing area top-left: ({}, {})", left, top);
   if (m_drawing_area.left != left || m_drawing_area.top != top)
   {
-    FlushRender();
+    FlushRenderFor(FlushReason::DrawArea);
 
     m_drawing_area.left = left;
     m_drawing_area.top = top;
@@ -269,7 +269,7 @@ bool GPU::HandleSetDrawingAreaBottomRightCommand()
   DEBUG_LOG("Set drawing area bottom-right: ({}, {})", m_drawing_area.right, m_drawing_area.bottom);
   if (m_drawing_area.right != right || m_drawing_area.bottom != bottom)
   {
-    FlushRender();
+    FlushRenderFor(FlushReason::DrawArea);
 
     m_drawing_area.right = right;
     m_drawing_area.bottom = bottom;
@@ -290,7 +290,7 @@ bool GPU::HandleSetDrawingOffsetCommand()
   DEBUG_LOG("Set drawing offset ({}, {})", m_drawing_offset.x, m_drawing_offset.y);
   if (m_drawing_offset.x != x || m_drawing_offset.y != y)
   {
-    FlushRender();
+    FlushRenderFor(FlushReason::DrawOffset);
 
     m_drawing_offset.x = x;
     m_drawing_offset.y = y;
@@ -309,7 +309,7 @@ bool GPU::HandleSetMaskBitCommand()
   const u32 gpustat_bits = (param & 0x03) << 11;
   if ((m_GPUSTAT.bits & gpustat_mask) != gpustat_bits)
   {
-    FlushRender();
+    FlushRenderFor(FlushReason::MaskBit);
     m_GPUSTAT.bits = (m_GPUSTAT.bits & ~gpustat_mask) | gpustat_bits;
   }
   DEBUG_LOG("Set mask bit {} {}", BoolToUInt32(m_GPUSTAT.set_mask_while_drawing),
@@ -459,7 +459,7 @@ bool GPU::HandleFillRectangleCommand()
   if (IsInterlacedRenderingEnabled() && IsCRTCScanlinePending())
     SynchronizeCRTC();
 
-  FlushRender();
+  FlushRenderFor(FlushReason::Fill);
 
   const u32 color = FifoPop() & 0x00FFFFFF;
   const u32 dst_x = FifoPeek() & 0x3F0;
@@ -522,7 +522,7 @@ void GPU::FinishVRAMWrite()
   if (IsInterlacedRenderingEnabled() && IsCRTCScanlinePending())
     SynchronizeCRTC();
 
-  FlushRender();
+  FlushRenderFor(FlushReason::VRAMWrite);
 
   if (m_blit_remaining_words == 0)
   {
@@ -588,7 +588,7 @@ bool GPU::HandleCopyRectangleVRAMToCPUCommand()
   DebugAssert(m_vram_transfer.col == 0 && m_vram_transfer.row == 0);
 
   // all rendering should be done first...
-  FlushRender();
+  FlushRenderFor(FlushReason::VRAMRead);
 
   // ensure VRAM shadow is up to date
   ReadVRAM(m_vram_transfer.x, m_vram_transfer.y, m_vram_transfer.width, m_vram_transfer.height);
@@ -629,7 +629,7 @@ bool GPU::HandleCopyRectangleVRAMToVRAMCommand()
   {
     m_counters.num_copies++;
 
-    FlushRender();
+    FlushRenderFor(FlushReason::VRAMCopy);
     CopyVRAM(src_x, src_y, dst_x, dst_y, width, height);
   }
 
