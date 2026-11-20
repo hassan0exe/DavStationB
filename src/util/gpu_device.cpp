@@ -527,8 +527,13 @@ std::string GPUDevice::GetShaderCacheBaseName(std::string_view type) const
 
 bool GPUDevice::OpenPipelineCache(const std::string& filename)
 {
+  // No file yet: create an empty cache so it gets filled and saved.
   if (FileSystem::GetPathFileSize(filename.c_str()) <= 0)
-    return false;
+  {
+    s_pipeline_cache_size = 0;
+    s_pipeline_cache_hash = {};
+    return ReadPipelineCache(std::nullopt);
+  }
 
   Error error;
   CompressHelpers::OptionalByteBuffer data =
