@@ -27,7 +27,6 @@ public:
   bool IsCurrent() const override;
   bool MakeCurrent() override;
   bool DoneCurrent() override;
-  bool MakeCurrentSurfaceless() override;
   bool SupportsNegativeSwapInterval() const override;
   bool SetSwapInterval(s32 interval) override;
   std::unique_ptr<OpenGLContext> CreateSharedContext(const WindowInfo& wi, Error* error) override;

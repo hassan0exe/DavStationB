@@ -11,13 +11,9 @@
 #include "opengl_pipeline.h"
 #include "opengl_texture.h"
 
-#include <condition_variable>
 #include <cstdio>
-#include <future>
 #include <memory>
-#include <mutex>
 #include <string_view>
-#include <thread>
 #include <tuple>
 
 class OpenGLPipeline;
@@ -161,13 +157,6 @@ private:
   void SetSwapInterval();
   void RenderBlankFrame();
 
-  bool StartPresentThread();
-  void StopPresentThread();
-  void PresentThread(std::promise<bool> started);
-  s32 AcquirePresentSlot();
-  bool UpdatePresentSlot(s32 slot);
-  void DestroyPresentSlots();
-
   s32 IsRenderTargetBound(const GPUTexture* tex) const;
   static GLuint CreateFramebuffer(GPUTexture* const* rts, u32 num_rts, GPUTexture* ds, u32 flags);
   static void DestroyFramebuffer(GLuint fbo);
@@ -243,28 +232,4 @@ private:
 
   bool m_disable_pbo = false;
   bool m_disable_async_download = false;
-
-  // Threaded presentation: the emulation thread renders each presented frame into a slot texture. A second,
-  // shared context on its own thread owns the window and blits/swaps, so a blocking swap never stalls emulation.
-  static constexpr u32 NUM_PRESENT_SLOTS = 2;
-  struct PresentSlot
-  {
-    std::unique_ptr<GPUTexture> texture;
-    GLuint fbo = 0;
-    GLsync release_fence = nullptr; // set by the present thread once its blit has been submitted
-  };
-
-  std::unique_ptr<OpenGLContext> m_present_context;
-  std::thread m_present_thread;
-  std::mutex m_present_mutex;
-  std::condition_variable m_present_cv;      // wakes the present thread
-  std::condition_variable m_present_done_cv; // wakes the emulation thread
-  std::array<PresentSlot, NUM_PRESENT_SLOTS> m_present_slots;
-  GLsync m_present_queued_fence = nullptr;
-  s32 m_present_queued_slot = -1; // rendered, waiting for the present thread
-  s32 m_present_busy_slot = -1;   // being blitted/swapped by the present thread
-  s32 m_present_draw_slot = -1;   // being rendered between BeginPresent() and EndPresent()
-  s32 m_present_swap_interval = 0;
-  bool m_present_thread_quit = false;
-  bool m_threaded_presentation = false; // requested by the setting
 };

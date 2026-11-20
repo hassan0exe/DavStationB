@@ -166,12 +166,6 @@ bool OpenGLContextSDL::DoneCurrent()
   return SDL_GL_MakeCurrent(GetWindow(), nullptr);
 }
 
-bool OpenGLContextSDL::MakeCurrentSurfaceless()
-{
-  // Fails if the EGL driver lacks EGL_KHR_surfaceless_context / GL_OES_surfaceless_context.
-  return SDL_GL_MakeCurrent(nullptr, m_context);
-}
-
 bool OpenGLContextSDL::SupportsNegativeSwapInterval() const
 {
   return m_supports_negative_swap_interval;

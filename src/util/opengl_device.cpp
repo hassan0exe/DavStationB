@@ -18,7 +18,6 @@
 
 #include <array>
 #include <tuple>
-#include <utility>
 
 Log_SetChannel(OpenGLDevice);
 
@@ -342,9 +341,6 @@ bool OpenGLDevice::CreateDevice(std::string_view adapter, bool threaded_presenta
 
   // Scissor test should always be enabled.
   glEnable(GL_SCISSOR_TEST);
-  m_threaded_presentation = threaded_presentation;
-  if (m_threaded_presentation && HasSurface())
-    StartPresentThread();
 
   return true;
 }
@@ -531,8 +527,7 @@ void OpenGLDevice::DestroyDevice()
 {
   if (!m_gl_context)
     return;
-  StopPresentThread();
-  DestroyPresentSlots();
+
   ClosePipelineCache();
   DestroyBuffers();
 
@@ -562,9 +557,6 @@ bool OpenGLDevice::UpdateWindow()
     // reset vsync rate, since it (usually) gets lost
     SetSwapInterval();
     RenderBlankFrame();
-
-    if (m_threaded_presentation)
-      StartPresentThread();
   }
 
   return true;
@@ -609,13 +601,6 @@ void OpenGLDevice::SetSwapInterval()
 
   // Window framebuffer has to be bound to call SetSwapInterval.
   const s32 interval = static_cast<s32>(m_vsync_mode == GPUVSyncMode::FIFO);
-  if (m_present_thread.joinable())
-  {
-    // The present thread owns the window, it applies the interval before its next swap.
-    std::unique_lock lock(m_present_mutex);
-    m_present_swap_interval = interval;
-    return;
-  }
   GLint current_fbo = 0;
   glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &current_fbo);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
@@ -637,239 +622,6 @@ void OpenGLDevice::RenderBlankFrame()
   glEnable(GL_SCISSOR_TEST);
   m_gl_context->SwapBuffers();
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_current_fbo);
-}
-
-bool OpenGLDevice::StartPresentThread()
-{
-  DebugAssert(!m_present_thread.joinable());
-
-  // The shared context is created current on this thread, bound to the window.
-  Error error;
-  m_present_context = m_gl_context->CreateSharedContext(m_window_info, &error);
-  if (!m_present_context)
-  {
-    WARNING_LOG("Threaded presentation disabled, failed to create present context: {}", error.GetDescription());
-    if (!m_gl_context->MakeCurrent())
-      ERROR_LOG("Failed to make GL context current again.");
-    SetSwapInterval();
-    return false;
-  }
-
-  // The window goes to the present thread, our context carries on without a surface.
-  m_present_context->DoneCurrent();
-  if (!m_gl_context->MakeCurrentSurfaceless())
-  {
-    WARNING_LOG("Threaded presentation disabled, the driver does not support contexts without a surface.");
-    m_present_context.reset();
-    if (!m_gl_context->MakeCurrent())
-      ERROR_LOG("Failed to make GL context current again.");
-    SetSwapInterval();
-    return false;
-  }
-
-  m_present_thread_quit = false;
-  m_present_queued_slot = -1;
-  m_present_busy_slot = -1;
-  m_present_draw_slot = -1;
-  m_present_swap_interval = static_cast<s32>(m_vsync_mode == GPUVSyncMode::FIFO);
-
-  std::promise<bool> started;
-  std::future<bool> started_future = started.get_future();
-  m_present_thread = std::thread(&OpenGLDevice::PresentThread, this, std::move(started));
-  if (!started_future.get())
-  {
-    WARNING_LOG("Threaded presentation disabled, the present thread could not bind the window.");
-    m_present_thread.join();
-    m_present_context.reset();
-    if (!m_gl_context->MakeCurrent())
-      ERROR_LOG("Failed to make GL context current again.");
-    SetSwapInterval();
-    return false;
-  }
-
-  INFO_LOG("Using threaded presentation.");
-  return true;
-}
-
-void OpenGLDevice::StopPresentThread()
-{
-  if (!m_present_thread.joinable())
-    return;
-
-  {
-    std::unique_lock lock(m_present_mutex);
-    m_present_thread_quit = true;
-  }
-  m_present_cv.notify_one();
-  m_present_thread.join();
-  m_present_context.reset();
-
-  // A frame that was queued but never presented is dropped.
-  if (m_present_queued_fence)
-  {
-    glDeleteSync(m_present_queued_fence);
-    m_present_queued_fence = nullptr;
-  }
-  m_present_queued_slot = -1;
-  m_present_draw_slot = -1;
-
-  // Take the window back.
-  if (!m_gl_context->MakeCurrent())
-    ERROR_LOG("Failed to make GL context current again.");
-  SetSwapInterval();
-}
-
-void OpenGLDevice::PresentThread(std::promise<bool> started)
-{
-  if (!m_present_context->MakeCurrent())
-  {
-    started.set_value(false);
-    return;
-  }
-
-  GLuint read_fbo = 0;
-  glGenFramebuffers(1, &read_fbo);
-  glDisable(GL_SCISSOR_TEST);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-  started.set_value(true);
-
-  s32 current_interval = -1;
-  std::unique_lock lock(m_present_mutex);
-  for (;;)
-  {
-    m_present_cv.wait(lock, [this]() { return (m_present_queued_slot >= 0 || m_present_thread_quit); });
-    if (m_present_thread_quit)
-      break;
-
-    const s32 slot = std::exchange(m_present_queued_slot, -1);
-    const GLsync fence = std::exchange(m_present_queued_fence, nullptr);
-    const OpenGLTexture* const tex = static_cast<const OpenGLTexture*>(m_present_slots[slot].texture.get());
-    const GLenum tex_target = tex->GetGLTarget();
-    const GLuint tex_id = tex->GetGLId();
-    const GLint width = static_cast<GLint>(tex->GetWidth());
-    const GLint height = static_cast<GLint>(tex->GetHeight());
-    const s32 interval = m_present_swap_interval;
-    m_present_busy_slot = slot;
-    lock.unlock();
-    m_present_done_cv.notify_one();
-
-    // GPU waits for the emulation thread's rendering of this frame.
-    glWaitSync(fence, 0, GL_TIMEOUT_IGNORED);
-    glDeleteSync(fence);
-
-    if (interval != current_interval)
-    {
-      if (!m_present_context->SetSwapInterval(interval))
-        WARNING_LOG("Failed to set swap interval to {}", interval);
-      current_interval = interval;
-    }
-
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fbo);
-    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, tex_target, tex_id, 0);
-    glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, tex_target, 0, 0);
-
-    // The emulation thread waits on this before drawing into the slot again.
-    const GLsync release_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-    glFlush();
-
-    m_present_context->SwapBuffers();
-
-    lock.lock();
-    if (m_present_slots[slot].release_fence)
-      glDeleteSync(m_present_slots[slot].release_fence);
-    m_present_slots[slot].release_fence = release_fence;
-    m_present_busy_slot = -1;
-    m_present_done_cv.notify_one();
-  }
-  lock.unlock();
-
-  glDeleteFramebuffers(1, &read_fbo);
-  m_present_context->DoneCurrent();
-}
-
-s32 OpenGLDevice::AcquirePresentSlot()
-{
-  static_assert(NUM_PRESENT_SLOTS == 2);
-
-  std::unique_lock lock(m_present_mutex);
-  if (m_vsync_mode == GPUVSyncMode::FIFO)
-    m_present_done_cv.wait(lock, [this]() { return (m_present_queued_slot < 0); });
-  else if (m_present_queued_slot >= 0)
-    return -1;
-
-  // Nothing is queued and at most one slot is busy, so the other one is free.
-  const s32 slot = (m_present_busy_slot == 0) ? 1 : 0;
-  const GLsync release_fence = std::exchange(m_present_slots[slot].release_fence, nullptr);
-  lock.unlock();
-
-  // Don't draw into the slot until the present thread's blit from it is done on the GPU.
-  if (release_fence)
-  {
-    glWaitSync(release_fence, 0, GL_TIMEOUT_IGNORED);
-    glDeleteSync(release_fence);
-  }
-
-  return UpdatePresentSlot(slot) ? slot : -1;
-}
-
-bool OpenGLDevice::UpdatePresentSlot(s32 slot)
-{
-  PresentSlot& ps = m_present_slots[slot];
-  const u32 width = m_window_info.surface_width;
-  const u32 height = m_window_info.surface_height;
-  if (ps.texture && ps.texture->GetWidth() == width && ps.texture->GetHeight() == height)
-    return true;
-
-  if (ps.fbo != 0)
-  {
-    glDeleteFramebuffers(1, &ps.fbo);
-    ps.fbo = 0;
-  }
-  ps.texture.reset();
-
-  ps.texture =
-    CreateTexture(width, height, 1, 1, 1, GPUTexture::Type::RenderTarget, GPUTexture::Format::RGBA8, nullptr, 0);
-  if (!ps.texture)
-  {
-    ERROR_LOG("Failed to create {}x{} present texture", width, height);
-    return false;
-  }
-
-  const OpenGLTexture* const tex = static_cast<const OpenGLTexture*>(ps.texture.get());
-  glGenFramebuffers(1, &ps.fbo);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ps.fbo);
-  glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, tex->GetGLTarget(), tex->GetGLId(), 0);
-  const bool complete = (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_current_fbo);
-  if (!complete)
-  {
-    ERROR_LOG("Present framebuffer is incomplete");
-    glDeleteFramebuffers(1, &ps.fbo);
-    ps.fbo = 0;
-    ps.texture.reset();
-    return false;
-  }
-
-  return true;
-}
-
-void OpenGLDevice::DestroyPresentSlots()
-{
-  for (PresentSlot& ps : m_present_slots)
-  {
-    if (ps.release_fence)
-    {
-      glDeleteSync(ps.release_fence);
-      ps.release_fence = nullptr;
-    }
-    if (ps.fbo != 0)
-    {
-      glDeleteFramebuffers(1, &ps.fbo);
-      ps.fbo = 0;
-    }
-    ps.texture.reset();
-  }
 }
 
 s32 OpenGLDevice::IsRenderTargetBound(const GPUTexture* tex) const
@@ -927,8 +679,6 @@ void OpenGLDevice::DestroySurface()
 {
   if (!m_gl_context)
     return;
-
-  StopPresentThread();
 
   m_window_info.SetSurfaceless();
   if (!m_gl_context->ChangeSurface(m_window_info))
@@ -1005,23 +755,7 @@ bool OpenGLDevice::BeginPresent(bool skip_present, u32 clear_color)
     return false;
   }
 
-  GLuint present_fbo = 0;
-  if (m_present_thread.joinable())
-  {
-    // Present thread still busy with an older frame: skip this present instead of waiting.
-    const s32 slot = (m_present_draw_slot >= 0) ? m_present_draw_slot : AcquirePresentSlot();
-    if (slot < 0)
-    {
-      glFlush();
-      TrimTexturePool();
-      return false;
-    }
-
-    m_present_draw_slot = slot;
-    present_fbo = m_present_slots[slot].fbo;
-  }
-
-  glBindFramebuffer(GL_FRAMEBUFFER, present_fbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glDisable(GL_SCISSOR_TEST);
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   glClearBufferfv(GL_COLOR, 0, GSVector4::rgba32(clear_color).F32);
@@ -1029,7 +763,7 @@ bool OpenGLDevice::BeginPresent(bool skip_present, u32 clear_color)
               m_last_blend_state.write_a);
   glEnable(GL_SCISSOR_TEST);
 
-  m_current_fbo = present_fbo;
+  m_current_fbo = 0;
   m_num_current_render_targets = 0;
   std::memset(m_current_render_targets.data(), 0, sizeof(m_current_render_targets));
   m_current_depth_target = nullptr;
@@ -1045,34 +779,12 @@ bool OpenGLDevice::BeginPresent(bool skip_present, u32 clear_color)
 void OpenGLDevice::EndPresent(bool explicit_present)
 {
   DebugAssert(!explicit_present);
+  DebugAssert(m_current_fbo == 0);
 
   if (m_gpu_timing_enabled)
     PopTimestampQuery();
 
-  if (m_present_draw_slot >= 0)
-  {
-    DebugAssert(m_current_fbo == m_present_slots[m_present_draw_slot].fbo);
-
-    // Unbind the slot so nothing else draws into it while it is queued.
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    m_current_fbo = 0;
-
-    // Hand the frame to the present thread; the fence makes its GPU work wait for our rendering.
-    const GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-    glFlush();
-    {
-      std::unique_lock lock(m_present_mutex);
-      m_present_queued_slot = m_present_draw_slot;
-      m_present_queued_fence = fence;
-    }
-    m_present_cv.notify_one();
-    m_present_draw_slot = -1;
-  }
-  else
-  {
-    DebugAssert(m_current_fbo == 0);
-    m_gl_context->SwapBuffers();
-  }
+  m_gl_context->SwapBuffers();
 
   if (m_gpu_timing_enabled)
     KickTimestampQuery();
