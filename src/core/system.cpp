@@ -299,16 +299,6 @@ static GlobalTicks s_last_global_tick_counter = 0;
 static u64 s_last_cpu_time = 0;
 static u64 s_last_sw_time = 0;
 static u32 s_presents_since_last_update = 0;
-
-// Time spent presenting (drawing the display, waiting for a swapchain image, submitting), per frame.
-static float s_present_time_accumulator = 0.0f;
-static float s_present_time_max_accumulator = 0.0f;
-static u32 s_present_time_count = 0;
-static float s_present_time_average = 0.0f;
-static float s_present_time_maximum = 0.0f;
-
-// Time blocked on GPU fences per frame (GL stream buffers and readbacks).
-static float s_sync_wait_average = 0.0f;
 static Common::Timer s_fps_timer;
 static Common::Timer s_frame_timer;
 static Threading::ThreadHandle s_cpu_thread_handle;
@@ -734,19 +724,6 @@ float System::GetGPUUsage()
 float System::GetGPUAverageTime()
 {
   return s_average_gpu_time;
-}
-float System::GetPresentAverageTime()
-{
-  return s_present_time_average;
-}
-
-float System::GetPresentMaximumTime()
-{
-  return s_present_time_maximum;
-}
-float System::GetSyncWaitAverageTime()
-{
-  return s_sync_wait_average;
 }
 const System::FrameTimeHistory& System::GetFrameTimeHistory()
 {
@@ -3210,13 +3187,6 @@ void System::UpdatePerformanceCounters()
   }
   s_accumulated_gpu_time = 0.0f;
   s_presents_since_last_update = 0;
-  s_present_time_average = s_present_time_accumulator / static_cast<float>(std::max(s_present_time_count, 1u));
-  s_present_time_maximum = s_present_time_max_accumulator;
-  s_present_time_accumulator = 0.0f;
-  s_present_time_max_accumulator = 0.0f;
-  s_present_time_count = 0;
-
-  s_sync_wait_average = GPUDevice::GetAndResetSyncWaitTime() / frames_runf;
 
   if (g_settings.display_show_gpu_stats)
     g_gpu->UpdateStatistics(frames_run);
@@ -5627,7 +5597,6 @@ bool System::PresentDisplay(bool skip_present, bool explicit_present)
   // Debug windows are always rendered, otherwise mouse input breaks on skip.
   ImGuiManager::RenderOverlayWindows();
   ImGuiManager::RenderDebugWindows();
-  const Common::Timer present_timer;
 
   bool do_present;
   if (g_gpu && !skip_present)
@@ -5639,11 +5608,6 @@ bool System::PresentDisplay(bool skip_present, bool explicit_present)
   {
     g_gpu_device->RenderImGui();
     g_gpu_device->EndPresent(explicit_present);
-
-    const float present_time = static_cast<float>(present_timer.GetTimeMilliseconds());
-    s_present_time_accumulator += present_time;
-    s_present_time_max_accumulator = std::max(s_present_time_max_accumulator, present_time);
-    s_present_time_count++;
 
     if (g_gpu_device->IsGPUTimingEnabled())
     {

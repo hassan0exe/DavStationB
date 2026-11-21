@@ -287,12 +287,6 @@ void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, float 
 
       g_gpu->GetMemoryStatsString(text);
       DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
-
-      g_gpu->GetFlushStatsString(text);
-      DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
-
-      g_gpu->GetTransitionStatsString(text);
-      DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
     }
 
     if (g_settings.display_show_resolution)
@@ -388,14 +382,6 @@ void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, float 
     {
       text.assign("GPU: ");
       FormatProcessorStat(text, System::GetGPUUsage(), System::GetGPUAverageTime());
-      DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
-    }
-    if (g_settings.display_show_gpu_usage)
-    {
-      text.format("Present: {:.2f}ms avg, {:.2f}ms max", System::GetPresentAverageTime(),
-                  System::GetPresentMaximumTime());
-      DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
-      text.format("GPU sync waits: {:.2f}ms/frame", System::GetSyncWaitAverageTime());
       DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
     }
     if (g_settings.display_show_status_indicators)

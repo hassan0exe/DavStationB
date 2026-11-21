@@ -1006,7 +1006,7 @@ void GPU::CRTCTickEvent(TickCount ticks)
 
         // flush any pending draws and "scan out" the image
         // TODO: move present in here I guess
-        FlushRenderFor(FlushReason::Vblank);
+        FlushRender();
         UpdateDisplay();
         frame_done = true;
 
@@ -1730,7 +1730,7 @@ void GPU::SetTextureWindow(u32 value)
   if (m_draw_mode.texture_window_value == value)
     return;
 
-  FlushRenderFor(FlushReason::TexWindow);
+  FlushRender();
 
   const u8 mask_x = Truncate8(value & UINT32_C(0x1F));
   const u8 mask_y = Truncate8((value >> 5) & UINT32_C(0x1F));
@@ -1976,7 +1976,7 @@ void GPU::SetDisplayTexture(GPUTexture* texture, GPUTexture* depth_buffer, s32 v
 
 bool GPU::PresentDisplay()
 {
-  FlushRenderFor(FlushReason::Vblank);
+  FlushRender();
 
   GSVector4i display_rect;
   GSVector4i draw_rect;
@@ -2975,51 +2975,9 @@ void GPU::GetMemoryStatsString(SmallStringBase& str)
              m_stats.host_num_uploads);
 }
 
-void GPU::GetFlushStatsString(SmallStringBase& str)
-{
-  static constexpr std::array<const char*, static_cast<size_t>(FlushReason::Count)> names = {
-    {"other", "texmode", "blend", "revblend", "dither", "texpage", "palette", "texwin", "sprite", "depth", "buffull",
-     "area", "offset", "mask", "fill", "vramw", "vramr", "vramc", "vblank"}};
-
-  u32 total = 0;
-  for (const u32 count : m_flush_stats)
-    total += count;
-
-  str.format("{} batches | {} 2-pass", total, m_flush_two_pass_stat);
-  for (size_t i = 0; i < names.size(); i++)
-  {
-    if (m_flush_stats[i] != 0)
-      str.append_format(" | {} {}", m_flush_stats[i], names[i]);
-  }
-}
-
-void GPU::GetTransitionStatsString(SmallStringBase& str)
-{
-  static constexpr std::array<const char*, 7> tex_names = {
-    {"4bit", "8bit", "16bit", "untex", "s4bit", "s8bit", "s16bit"}};
-  static constexpr std::array<const char*, 5> tr_names = {{"semi0", "semi1", "semi2", "semi3", "opaque"}};
-
-  str.clear();
-  for (u32 i = 0; i < m_transition_top_stat.size(); i++)
-  {
-    if (m_transition_top_stat[i] == 0)
-      break;
-
-    const u32 from = m_transition_top_key[i] / NUM_BATCH_STATES;
-    const u32 to = m_transition_top_key[i] % NUM_BATCH_STATES;
-    str.append_format("{}{}/{} > {}/{} {}", (i == 0) ? "" : " | ", tex_names[from / 5], tr_names[from % 5],
-                      tex_names[to / 5], tr_names[to % 5], m_transition_top_stat[i]);
-  }
-  if (str.empty())
-    str.assign("no state changes");
-}
-
 void GPU::ResetStatistics()
 {
   m_counters = {};
-  m_flush_counts = {};
-  m_flush_two_pass_count = 0;
-  m_transition_counts = {};
   g_gpu_device->ResetStatistics();
 }
 
@@ -3051,29 +3009,5 @@ void GPU::UpdateStatistics(u32 frame_count)
 #undef UPDATE_GPU_STAT
 #undef UPDATE_COUNTER
 
-  for (size_t i = 0; i < m_flush_counts.size(); i++)
-    m_flush_stats[i] = (m_flush_counts[i] + round) / frame_count;
-  m_flush_two_pass_stat = (m_flush_two_pass_count + round) / frame_count;
-
-  m_transition_top_key = {};
-  m_transition_top_stat = {};
-  for (u32 key = 0; key < m_transition_counts.size(); key++)
-  {
-    const u32 count = (m_transition_counts[key] + round) / frame_count;
-    for (u32 i = 0; i < m_transition_top_stat.size(); i++)
-    {
-      if (count <= m_transition_top_stat[i])
-        continue;
-
-      for (u32 j = static_cast<u32>(m_transition_top_stat.size()) - 1; j > i; j--)
-      {
-        m_transition_top_stat[j] = m_transition_top_stat[j - 1];
-        m_transition_top_key[j] = m_transition_top_key[j - 1];
-      }
-      m_transition_top_stat[i] = count;
-      m_transition_top_key[i] = key;
-      break;
-    }
-  }
   ResetStatistics();
 }

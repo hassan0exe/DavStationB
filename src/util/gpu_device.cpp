@@ -49,7 +49,6 @@ static size_t s_pipeline_cache_size;
 static std::array<u8, SHA1Digest::DIGEST_SIZE> s_pipeline_cache_hash;
 size_t GPUDevice::s_total_vram_usage = 0;
 GPUDevice::Statistics GPUDevice::s_stats = {};
-float GPUDevice::s_sync_wait_time = 0.0f;
 
 GPUSampler::GPUSampler() = default;
 

@@ -10,7 +10,6 @@
 #include "common/intrin.h"
 #include "common/log.h"
 #include "common/string_util.h"
-#include "common/timer.h"
 
 #include <array>
 #include <limits>
@@ -897,10 +896,8 @@ void OpenGLDownloadTexture::Flush()
     return;
 
   m_needs_flush = false;
-  
-  const Common::Timer wait_timer;
+
   glClientWaitSync(m_sync, GL_SYNC_FLUSH_COMMANDS_BIT, GL_TIMEOUT_IGNORED);
-  GPUDevice::AddSyncWaitTime(static_cast<float>(wait_timer.GetTimeMilliseconds()));
   glDeleteSync(m_sync);
   m_sync = {};
 }

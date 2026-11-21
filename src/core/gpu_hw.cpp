@@ -2225,7 +2225,7 @@ void GPU_HW::SetBatchDepthBuffer(bool enabled)
 
   if (m_batch_index_count > 0)
   {
-    FlushRenderFor(FlushReason::Depth);
+    FlushRender();
     EnsureVertexBufferSpaceForCurrentCommand();
   }
 
@@ -2243,7 +2243,7 @@ void GPU_HW::CheckForDepthClear(const BatchVertex* vertices, u32 num_vertices)
 
   if ((average_z - m_last_depth_z) >= g_settings.gpu_pgxp_depth_clear_threshold)
   {
-    FlushRenderFor(FlushReason::Depth);
+    FlushRender();
     CopyAndClearDepthBuffer();
     EnsureVertexBufferSpaceForCurrentCommand();
   }
@@ -2258,7 +2258,7 @@ void GPU_HW::SetBatchSpriteMode(bool enabled)
 
   if (m_batch_index_count > 0)
   {
-    FlushRenderFor(FlushReason::Sprite);
+    FlushRender();
     EnsureVertexBufferSpaceForCurrentCommand();
   }
 
@@ -2913,7 +2913,7 @@ ALWAYS_INLINE_RELEASE void GPU_HW::CheckForTexPageOverlap(GSVector4i uv_rect)
     {
       if (m_batch_index_count > 0)
       {
-        FlushRenderFor(FlushReason::TexPage);
+        FlushRender();
         EnsureVertexBufferSpaceForCurrentCommand();
       }
 
@@ -2956,7 +2956,7 @@ void GPU_HW::EnsureVertexBufferSpace(u32 required_vertices, u32 required_indices
     if (m_batch_vertex_space >= required_vertices && m_batch_index_space >= required_indices)
       return;
 
-    FlushRenderFor(FlushReason::BufferFull);
+    FlushRender();
   }
 
   MapGPUBuffer(required_vertices, required_indices);
@@ -2992,7 +2992,7 @@ void GPU_HW::EnsureVertexBufferSpaceForCurrentCommand()
   // can we fit these vertices in the current depth buffer range?
   if ((m_current_depth + required_vertices) > MAX_BATCH_VERTEX_COUNTER_IDS)
   {
-    FlushRenderFor(FlushReason::Depth);
+    FlushRender();
     ResetBatchVertexDepth();
     MapGPUBuffer(required_vertices, required_indices);
     return;
@@ -3442,7 +3442,7 @@ void GPU_HW::DispatchRenderCommand()
         {
           GL_INS("Palette in VRAM dirty area, flushing cache");
           if (!IsFlushed())
-            FlushRenderFor(FlushReason::Palette);
+            FlushRender();
 
           UpdateVRAMReadTexture(update_drawn, update_written);
         }
@@ -3481,27 +3481,18 @@ void GPU_HW::DispatchRenderCommand()
   const GPUTransparencyMode transparency_mode =
     rc.transparency_enable ? m_draw_mode.mode_reg.transparency_mode : GPUTransparencyMode::Disabled;
   const bool dithering_enable = (!m_true_color && rc.IsDitheringEnabled()) ? m_GPUSTAT.dither_enable : false;
-  if (m_batch_index_count > 0 &&
-      (texture_mode != m_batch.texture_mode || transparency_mode != m_batch.transparency_mode))
-  {
-    const u32 from = static_cast<u32>(m_batch.texture_mode) * 5 + static_cast<u32>(m_batch.transparency_mode);
-    const u32 to = static_cast<u32>(texture_mode) * 5 + static_cast<u32>(transparency_mode);
-    m_transition_counts[from * NUM_BATCH_STATES + to]++;
-  }
   if (m_allow_mixed_batches)
   {
     // Texture mode and transparency are per-primitive in mixed batches.
     if (dithering_enable != m_batch.dithering)
-      FlushRenderFor(FlushReason::Dither);
+      FlushRender();
   }
-  else if (texture_mode != m_batch.texture_mode)
-    FlushRenderFor(FlushReason::TexMode);
-  else if (transparency_mode != m_batch.transparency_mode)
-    FlushRenderFor(FlushReason::Blend);
-  else if (transparency_mode == GPUTransparencyMode::BackgroundMinusForeground && !m_allow_shader_blend)
-    FlushRenderFor(FlushReason::RevBlend);
-  else if (dithering_enable != m_batch.dithering)
-    FlushRenderFor(FlushReason::Dither);
+  else if (texture_mode != m_batch.texture_mode || transparency_mode != m_batch.transparency_mode ||
+           (transparency_mode == GPUTransparencyMode::BackgroundMinusForeground && !m_allow_shader_blend) ||
+           dithering_enable != m_batch.dithering)
+  {
+    FlushRender();
+  }
 
   EnsureVertexBufferSpaceForCurrentCommand();
 
@@ -3567,7 +3558,7 @@ void GPU_HW::DispatchRenderCommand()
 
       if (m_pgxp_depth_buffer && m_last_depth_z < 1.0f)
       {
-        FlushRenderFor(FlushReason::DrawArea);
+        FlushRender();
         CopyAndClearDepthBuffer();
         EnsureVertexBufferSpaceForCurrentCommand();
       }
@@ -3599,7 +3590,6 @@ void GPU_HW::UpdateCLUT(GPUTexturePaletteReg reg, bool clut_is_8bit)
 
 void GPU_HW::FlushRender()
 {
-  const FlushReason flush_reason = std::exchange(m_flush_reason, FlushReason::Other);
   const u32 base_vertex = m_batch_base_vertex;
   const u32 base_index = m_batch_base_index;
   const u32 index_count = m_batch_index_count;
@@ -3609,7 +3599,6 @@ void GPU_HW::FlushRender()
   if (index_count == 0)
     return;
 
-  m_flush_counts[static_cast<size_t>(flush_reason)]++;
 #ifdef _DEBUG
   GL_SCOPE_FMT("Hardware Draw {}", ++s_draw_number);
 #endif
@@ -3643,7 +3632,6 @@ void GPU_HW::FlushRender()
     }
     else if (NeedsTwoPassRendering())
     {
-      m_flush_two_pass_count++;
       DrawBatchVertices(BatchRenderMode::OnlyOpaque, index_count, base_index, base_vertex);
       DrawBatchVertices(BatchRenderMode::OnlyTransparent, index_count, base_index, base_vertex);
     }
@@ -3664,7 +3652,7 @@ void GPU_HW::FlushRender()
 
 void GPU_HW::UpdateDisplay()
 {
-  FlushRenderFor(FlushReason::Vblank);
+  FlushRender();
   DeactivateROV();
 
   GL_SCOPE("UpdateDisplay()");

@@ -733,15 +733,6 @@ public:
   virtual float GetAndResetAccumulatedGPUTime();
 
   ALWAYS_INLINE static Statistics& GetStatistics() { return s_stats; }
-
-  /// Time the CPU spent blocked on GPU fences (GL stream buffers and readbacks), for the performance overlay.
-  ALWAYS_INLINE static void AddSyncWaitTime(float ms) { s_sync_wait_time += ms; }
-  ALWAYS_INLINE static float GetAndResetSyncWaitTime()
-  {
-    const float ret = s_sync_wait_time;
-    s_sync_wait_time = 0.0f;
-    return ret;
-  }
   static void ResetStatistics();
 
   /// Writes the pipeline cache to disk now, if it changed since it was loaded or last saved.
@@ -850,8 +841,7 @@ private:
 
 protected:
   static Statistics s_stats;
-  static float s_sync_wait_time;
-  
+
   GPUVSyncMode m_vsync_mode = GPUVSyncMode::Disabled;
   bool m_allow_present_throttle = false;
   bool m_gpu_timing_enabled = false;

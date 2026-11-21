@@ -402,6 +402,13 @@ bool VulkanSwapChain::CreateSwapChain()
   if (!(surface_capabilities.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR))
     transform = surface_capabilities.currentTransform;
 
+  // Rotation bits: 0x1 identity, 0x2 rotate 90, 0x4 rotate 180, 0x8 rotate 270.
+  INFO_LOG("Swap chain surface: current extent {}x{}, window {}x{}, current transform 0x{:X}, supported transforms 0x{:X}",
+           surface_capabilities.currentExtent.width, surface_capabilities.currentExtent.height,
+           m_window_info.surface_width, m_window_info.surface_height,
+           static_cast<u32>(surface_capabilities.currentTransform),
+           static_cast<u32>(surface_capabilities.supportedTransforms));
+
   VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
   if (!(surface_capabilities.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR))
   {
