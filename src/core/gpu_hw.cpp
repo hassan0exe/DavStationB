@@ -984,10 +984,7 @@ bool GPU_HW::CompilePipelines(Error* error)
 
   // Mixed batches: texture mode and transparency chosen per primitive in the shader, so changes between them don't
   // split batches. Needs framebuffer fetch (blending is done in the shader) and none of the depth buffer paths.
-  // OpenGL only for now, Vulkan is already fast enough with per-mode batches.
   m_allow_mixed_batches = (g_settings.gpu_mixed_batches && features.framebuffer_fetch && !m_use_rov_for_shader_blend &&
-                           (g_gpu_device->GetRenderAPI() == RenderAPI::OpenGL ||
-                            g_gpu_device->GetRenderAPI() == RenderAPI::OpenGLES) &&
                            !needs_depth_buffer && m_multisamples == 1 &&
                            m_texture_filtering == GPUTextureFilter::Nearest &&
                            m_sprite_texture_filtering == GPUTextureFilter::Nearest);
