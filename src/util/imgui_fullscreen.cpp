@@ -498,6 +498,15 @@ bool ImGuiFullscreen::UpdateLayoutScale()
     g_layout_padding_left = 0.0f;
   }
 
+  // Cap the scale, so the menu doesn't get oversized on small high-resolution panels. The layout is centered.
+  static constexpr float MAX_LAYOUT_SCALE = 0.8f;
+  if (g_layout_scale > MAX_LAYOUT_SCALE)
+  {
+    g_layout_scale = MAX_LAYOUT_SCALE;
+    g_layout_padding_left = (screen_width - (LAYOUT_SCREEN_WIDTH * g_layout_scale)) / 2.0f;
+    g_layout_padding_top = (screen_height - (LAYOUT_SCREEN_HEIGHT * g_layout_scale)) / 2.0f;
+  }
+
   g_rcp_layout_scale = 1.0f / g_layout_scale;
 
   return g_layout_scale != old_scale;
