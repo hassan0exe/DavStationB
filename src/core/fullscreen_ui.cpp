@@ -4419,6 +4419,15 @@ void FullscreenUI::DrawDisplaySettingsPage()
     break;
 #endif
 
+    case GPURenderer::HardwareOpenGL:
+    {
+      DrawToggleSetting(bsi, FSUI_CSTR("Threaded Presentation"),
+                        FSUI_CSTR("Presents frames on a background thread, so the display swap doesn't hold up "
+                                  "emulation. Adds about one frame of latency."),
+                        "GPU", "ThreadedPresentation", true);
+    }
+    break;
+
 #ifdef ENABLE_VULKAN
     case GPURenderer::HardwareVulkan:
     {
