@@ -647,6 +647,11 @@ protected:
   std::unique_ptr<GPUTexture> m_chroma_smoothing_texture;
 
   std::unique_ptr<GPUPipeline> m_display_pipeline;
+
+  // Rotated presentation with post-processing: the chain renders into this window-sized texture, which is then
+  // turned 90 degrees onto the swap chain.
+  std::unique_ptr<GPUPipeline> m_present_rotate_pipeline;
+  std::unique_ptr<GPUTexture> m_present_rotate_texture;
   GPUTexture* m_display_texture = nullptr;
   GPUTexture* m_display_depth_buffer = nullptr;
   s32 m_display_texture_view_x = 0;
@@ -682,6 +687,7 @@ protected:
 
 private:
   bool CompileDisplayPipelines(bool display, bool deinterlace, bool chroma_smoothing);
+  bool ApplyPostProcessingRotated(const GSVector4i display_rect, s32 orig_width, s32 orig_height);
 
   using GP0CommandHandler = bool (GPU::*)();
   using GP0CommandHandlerTable = std::array<GP0CommandHandler, 256>;

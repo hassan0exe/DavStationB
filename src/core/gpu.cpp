@@ -1826,6 +1826,17 @@ bool GPU::CompileDisplayPipelines(bool display, bool deinterlace, bool chroma_sm
       return false;
     GL_OBJECT_NAME_FMT(m_display_pipeline, "Display Pipeline [{}]",
                        Settings::GetDisplayScalingName(g_settings.display_scaling));
+
+    // Plain 1:1 copy with the display vertex shader's rotation, for post-processing on a rotated swap chain.
+    std::unique_ptr<GPUShader> copy_fso = g_gpu_device->CreateShader(
+      GPUShaderStage::Fragment, shadergen.GetLanguage(), shadergen.GenerateDisplayFragmentShader(false));
+    if (!copy_fso)
+      return false;
+    GL_OBJECT_NAME(copy_fso, "Present Rotate Fragment Shader");
+    plconfig.fragment_shader = copy_fso.get();
+    if (!(m_present_rotate_pipeline = g_gpu_device->CreatePipeline(plconfig)))
+      return false;
+    GL_OBJECT_NAME(m_present_rotate_pipeline, "Present Rotate Pipeline");
   }
 
   if (deinterlace)
@@ -2123,6 +2134,13 @@ bool GPU::RenderDisplay(GPUTexture* target, const GSVector4i display_rect, const
       GSMatrix2x2::Identity().store(uniforms.rotation_matrix);
     }
 
+    // Drawing straight to a rotated swap chain: turn the output 90 degrees on top of the display rotation.
+    if (!target && !really_postfx && g_gpu_device->IsPresentRotated())
+    {
+      for (u32 col = 0; col < 2; col++)
+        GPUDevice::RotatePresentClipSpace(uniforms.rotation_matrix[0][col], uniforms.rotation_matrix[1][col]);
+    }
+
     g_gpu_device->PushUniformBuffer(&uniforms, sizeof(uniforms));
 
     g_gpu_device->SetViewportAndScissor(real_draw_rect);
@@ -2143,12 +2161,78 @@ bool GPU::RenderDisplay(GPUTexture* target, const GSVector4i display_rect, const
     const s32 orig_width = static_cast<s32>(std::ceil(static_cast<float>(m_crtc_state.display_width) * upscale_x));
     const s32 orig_height = static_cast<s32>(std::ceil(static_cast<float>(m_crtc_state.display_height) * upscale_y));
 
+    if (!target && g_gpu_device->IsPresentRotated())
+      return ApplyPostProcessingRotated(display_rect, orig_width, orig_height);
+
     return PostProcessing::DisplayChain.Apply(PostProcessing::DisplayChain.GetInputTexture(), nullptr, target,
                                               display_rect, orig_width, orig_height, m_crtc_state.display_width,
                                               m_crtc_state.display_height);
   }
   else
     return true;
+}
+
+bool GPU::ApplyPostProcessingRotated(const GSVector4i display_rect, s32 orig_width, s32 orig_height)
+{
+  // Post-processing shaders draw their last pass without the present rotation, so on a rotated swap chain the chain
+  // renders into a window-sized texture first, and that is turned 90 degrees onto the swap chain.
+  const u32 width = static_cast<u32>(g_gpu_device->GetWindowWidth());
+  const u32 height = static_cast<u32>(g_gpu_device->GetWindowHeight());
+  const GPUTexture::Format format = g_gpu_device->GetWindowFormat();
+  if (!m_present_rotate_texture || m_present_rotate_texture->GetWidth() != width ||
+      m_present_rotate_texture->GetHeight() != height || m_present_rotate_texture->GetFormat() != format)
+  {
+    m_present_rotate_texture.reset();
+    if (!(m_present_rotate_texture =
+            g_gpu_device->CreateTexture(width, height, 1, 1, 1, GPUTexture::Type::RenderTarget, format)))
+    {
+      ERROR_LOG("Failed to create {}x{} rotated present texture", width, height);
+      return false;
+    }
+  }
+
+  g_gpu_device->ClearRenderTarget(m_present_rotate_texture.get(), GPUDevice::DEFAULT_CLEAR_COLOR);
+  if (!PostProcessing::DisplayChain.Apply(PostProcessing::DisplayChain.GetInputTexture(), nullptr,
+                                          m_present_rotate_texture.get(), display_rect, orig_width, orig_height,
+                                          m_crtc_state.display_width, m_crtc_state.display_height))
+  {
+    return false;
+  }
+
+  if (!g_gpu_device->BeginPresent(false))
+    return false;
+
+  struct Uniforms
+  {
+    float src_rect[4];
+    float src_size[4];
+    float clamp_rect[4];
+    float params[4];
+    float rotation_matrix[2][2];
+  } uniforms = {};
+
+  const float rcp_width = 1.0f / static_cast<float>(width);
+  const float rcp_height = 1.0f / static_cast<float>(height);
+  uniforms.src_rect[2] = 1.0f;
+  uniforms.src_rect[3] = 1.0f;
+  uniforms.src_size[0] = static_cast<float>(width);
+  uniforms.src_size[1] = static_cast<float>(height);
+  uniforms.src_size[2] = rcp_width;
+  uniforms.src_size[3] = rcp_height;
+  uniforms.clamp_rect[0] = 0.5f * rcp_width;
+  uniforms.clamp_rect[1] = 0.5f * rcp_height;
+  uniforms.clamp_rect[2] = 1.0f - 0.5f * rcp_width;
+  uniforms.clamp_rect[3] = 1.0f - 0.5f * rcp_height;
+  GSMatrix2x2::Identity().store(uniforms.rotation_matrix);
+  for (u32 col = 0; col < 2; col++)
+    GPUDevice::RotatePresentClipSpace(uniforms.rotation_matrix[0][col], uniforms.rotation_matrix[1][col]);
+
+  g_gpu_device->SetPipeline(m_present_rotate_pipeline.get());
+  g_gpu_device->SetTextureSampler(0, m_present_rotate_texture.get(), g_gpu_device->GetNearestSampler());
+  g_gpu_device->PushUniformBuffer(&uniforms, sizeof(uniforms));
+  g_gpu_device->SetViewportAndScissor(0, 0, static_cast<s32>(width), static_cast<s32>(height));
+  g_gpu_device->Draw(3, 0);
+  return true;
 }
 
 bool GPU::SendDisplayToMediaCapture(MediaCapture* cap)

@@ -225,6 +225,8 @@ public:
 
   /// Ends any render pass, executes the command buffer, and invalidates cached state.
   void SubmitCommandBuffer(bool wait_for_completion);
+  void UpdateWindowInfoFromSwapChain(u32 requested_width, u32 requested_height);
+  GSVector4i ToPresentRect(const GSVector4i rc) const;
   void SubmitCommandBuffer(bool wait_for_completion, const std::string_view reason);
   void SubmitCommandBufferAndRestartRenderPass(const std::string_view reason);
 

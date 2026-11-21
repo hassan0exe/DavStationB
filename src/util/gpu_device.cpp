@@ -678,12 +678,20 @@ void GPUDevice::RenderImGui()
   const float R = static_cast<float>(m_window_info.surface_width);
   const float T = 0.0f;
   const float B = static_cast<float>(m_window_info.surface_height);
-  const float ortho_projection[4][4] = {
+  float ortho_projection[4][4] = {
     {2.0f / (R - L), 0.0f, 0.0f, 0.0f},
     {0.0f, 2.0f / (T - B), 0.0f, 0.0f},
     {0.0f, 0.0f, 0.5f, 0.0f},
     {(R + L) / (L - R), (T + B) / (B - T), 0.5f, 1.0f},
   };
+
+  // Rotated swap chain: turn the clip-space x/y of every column 90 degrees, so ImGui rotates with the display.
+  if (m_present_rotated)
+  {
+    for (u32 col = 0; col < 4; col++)
+      RotatePresentClipSpace(ortho_projection[col][0], ortho_projection[col][1]);
+  }
+
   PushUniformBuffer(ortho_projection, sizeof(ortho_projection));
 
   // Render command lists

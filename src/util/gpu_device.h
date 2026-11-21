@@ -591,6 +591,19 @@ public:
   ALWAYS_INLINE u32 GetMaxMultisamples() const { return m_max_multisamples; }
 
   ALWAYS_INLINE const WindowInfo& GetWindowInfo() const { return m_window_info; }
+
+  /// True when the swap chain is portrait behind a landscape window (a portrait panel shown as landscape). The window
+  /// size stays landscape; draws to the swap chain are turned 90 degrees with RotatePresentClipSpace(), and the device
+  /// moves viewport/scissor rectangles to match.
+  ALWAYS_INLINE bool IsPresentRotated() const { return m_present_rotated; }
+
+  /// Clip-space turn for rotated presentation, before the Vulkan Y flip: (x, y) -> (-y, x).
+  ALWAYS_INLINE static void RotatePresentClipSpace(float& x, float& y)
+  {
+    const float old_x = x;
+    x = -y;
+    y = old_x;
+  }
   ALWAYS_INLINE s32 GetWindowWidth() const { return static_cast<s32>(m_window_info.surface_width); }
   ALWAYS_INLINE s32 GetWindowHeight() const { return static_cast<s32>(m_window_info.surface_height); }
   ALWAYS_INLINE float GetWindowScale() const { return m_window_info.surface_scale; }
@@ -846,6 +859,7 @@ protected:
   bool m_allow_present_throttle = false;
   bool m_gpu_timing_enabled = false;
   bool m_debug_device = false;
+  bool m_present_rotated = false;
 };
 
 extern std::unique_ptr<GPUDevice> g_gpu_device;

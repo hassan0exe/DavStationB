@@ -2148,7 +2148,7 @@ bool VulkanDevice::CreateDevice(std::string_view adapter, bool threaded_presenta
     }
 
     // NOTE: This is assigned afterwards, because some platforms can modify the window info (e.g. Metal).
-    m_window_info = m_swap_chain->GetWindowInfo();
+    UpdateWindowInfoFromSwapChain(m_window_info.surface_width, m_window_info.surface_height);
   }
 
   surface_cleanup.Cancel();
@@ -2362,7 +2362,7 @@ bool VulkanDevice::UpdateWindow()
     return false;
   }
 
-  m_window_info = m_swap_chain->GetWindowInfo();
+  UpdateWindowInfoFromSwapChain(m_window_info.surface_width, m_window_info.surface_height);
   RenderBlankFrame();
   return true;
 }
@@ -2372,8 +2372,9 @@ void VulkanDevice::ResizeWindow(s32 new_window_width, s32 new_window_height, flo
   if (!m_swap_chain)
     return;
 
-  if (m_swap_chain->GetWidth() == static_cast<u32>(new_window_width) &&
-      m_swap_chain->GetHeight() == static_cast<u32>(new_window_height))
+  // Compared against the window size the app sees, which is landscape when presentation is rotated.
+  if (m_window_info.surface_width == static_cast<u32>(new_window_width) &&
+      m_window_info.surface_height == static_cast<u32>(new_window_height))
   {
     // skip unnecessary resizes
     m_window_info.surface_scale = new_window_scale;
@@ -2390,7 +2391,36 @@ void VulkanDevice::ResizeWindow(s32 new_window_width, s32 new_window_height, flo
     return;
   }
 
+  const bool size_given = (new_window_width > 0 && new_window_height > 0);
+  UpdateWindowInfoFromSwapChain(size_given ? static_cast<u32>(new_window_width) : m_window_info.surface_width,
+                                size_given ? static_cast<u32>(new_window_height) : m_window_info.surface_height);
+}
+
+void VulkanDevice::UpdateWindowInfoFromSwapChain(u32 requested_width, u32 requested_height)
+{
   m_window_info = m_swap_chain->GetWindowInfo();
+
+  // A portrait swap chain behind a landscape window (portrait panel shown as landscape): keep the swap chain portrait,
+  // turn present draws 90 degrees, and give the rest of the app the landscape size.
+  const bool rotated =
+    (requested_width > requested_height && m_window_info.surface_width < m_window_info.surface_height);
+  if (rotated)
+    std::swap(m_window_info.surface_width, m_window_info.surface_height);
+  if (rotated != m_present_rotated)
+  {
+    INFO_LOG("Rotated presentation: {} (swap chain {}x{}, window {}x{})", rotated ? "YES" : "NO",
+             m_swap_chain->GetWidth(), m_swap_chain->GetHeight(), m_window_info.surface_width,
+             m_window_info.surface_height);
+  }
+  m_present_rotated = rotated;
+}
+
+GSVector4i VulkanDevice::ToPresentRect(const GSVector4i rc) const
+{
+  // Landscape window rectangle -> portrait swap chain rectangle, turned 90 degrees counter-clockwise:
+  // window (x, y) lands at swap chain (y, window_width - x). Matches RotatePresentClipSpace().
+  const s32 width = static_cast<s32>(m_window_info.surface_width);
+  return GSVector4i(rc.top, width - rc.right, rc.bottom, width - rc.left);
 }
 
 void VulkanDevice::DestroySurface()
@@ -3856,8 +3886,12 @@ void VulkanDevice::UnbindTextureBuffer(VulkanTextureBuffer* buf)
     m_dirty_flags |= DIRTY_FLAG_TEXTURES_OR_SAMPLERS;
 }
 
-void VulkanDevice::SetViewport(const GSVector4i rc)
+void VulkanDevice::SetViewport(const GSVector4i window_rc)
 {
+  // No render targets bound means the swap chain is the target.
+  const GSVector4i rc = (m_present_rotated && m_num_current_render_targets == 0 && !m_current_depth_target) ?
+                          ToPresentRect(window_rc) :
+                          window_rc;
   if (m_current_viewport.eq(rc))
     return;
 
@@ -3875,8 +3909,11 @@ void VulkanDevice::SetViewport(const GSVector4i rc)
   vkCmdSetViewport(GetCurrentCommandBuffer(), 0, 1, &vp);
 }
 
-void VulkanDevice::SetScissor(const GSVector4i rc)
+void VulkanDevice::SetScissor(const GSVector4i window_rc)
 {
+  const GSVector4i rc = (m_present_rotated && m_num_current_render_targets == 0 && !m_current_depth_target) ?
+                          ToPresentRect(window_rc) :
+                          window_rc;
   if (m_current_scissor.eq(rc))
     return;
 
