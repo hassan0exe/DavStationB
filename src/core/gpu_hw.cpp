@@ -1704,6 +1704,11 @@ void GPU_HW::UpdateVRAMReadTexture(bool drawn, bool written)
     }
 
     const GSVector4i scaled_rect = rect.mul32l(GSVector4i(m_resolution_scale));
+
+    // TEMP DIAGNOSTIC: log the copies of one frame every 300 frames.
+    if ((System::GetFrameNumber() % 300) == 0)
+      WARNING_LOG("Copy diag frame {}: copied {}", System::GetFrameNumber(), rect);
+
     if (m_vram_texture->IsMultisampled())
     {
       if (g_gpu_device->GetFeatures().partial_msaa_resolve)
@@ -2911,6 +2916,15 @@ ALWAYS_INLINE_RELEASE void GPU_HW::CheckForTexPageOverlap(GSVector4i uv_rect)
 
     if (update_drawn || update_written)
     {
+      // TEMP DIAGNOSTIC: log the copies of one frame every 300 frames.
+      if ((System::GetFrameNumber() % 300) == 0)
+      {
+        const GSVector4i dirty = update_drawn ? m_vram_dirty_draw_rect : m_vram_dirty_write_rect;
+        const GSVector4i overlap = m_current_uv_rect.rintersect(dirty);
+        WARNING_LOG("Copy diag frame {}: dirty {} uv {} overlap {}x{} of dirty {}x{}", System::GetFrameNumber(), dirty,
+                    m_current_uv_rect, overlap.width(), overlap.height(), dirty.width(), dirty.height());
+      }
+
       if (m_batch_index_count > 0)
       {
         FlushRender();

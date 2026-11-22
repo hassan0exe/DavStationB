@@ -87,7 +87,7 @@ static void SetDefaultSettings(SettingsInterface& si)
   si.SetBoolValue("GPU", "TrueColor", false);
   si.SetBoolValue("GPU", "ScaledDithering", true);
   si.SetBoolValue("GPU", "UseSoftwareRendererForReadbacks", true);
-  si.SetBoolValue("GPU", "PGXPEnable", true);
+  si.SetBoolValue("GPU", "PGXPEnable", false);
   
   // Controller 1, same layout as the Mini settings on the device.
   si.ClearSection("Pad1");
