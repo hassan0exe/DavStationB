@@ -3966,6 +3966,24 @@ void VulkanDevice::PreDrawCheck()
   if (!InRenderPass())
     BeginRenderPass();
 
+  // TEMP DIAGNOSTIC: check the render area contains the scissor for every draw.
+  if (m_num_current_render_targets > 0 || m_current_depth_target)
+  {
+    static u32 s_render_area_warnings = 0;
+    const VulkanTexture* const rt_or_ds =
+      (m_num_current_render_targets > 0) ? m_current_render_targets[0] : m_current_depth_target;
+    const GSVector4i clamped_rc = m_current_scissor.rintersect(
+      GSVector4i(0, 0, static_cast<s32>(rt_or_ds->GetWidth()), static_cast<s32>(rt_or_ds->GetHeight())));
+    if (!clamped_rc.rempty() && !m_current_render_area.rcontains(clamped_rc) && s_render_area_warnings < 20)
+    {
+      s_render_area_warnings++;
+      WARNING_LOG("Render area {},{} {},{} does not contain scissor {},{} {},{} (target {}x{})",
+                  m_current_render_area.left, m_current_render_area.top, m_current_render_area.right,
+                  m_current_render_area.bottom, clamped_rc.left, clamped_rc.top, clamped_rc.right, clamped_rc.bottom,
+                  rt_or_ds->GetWidth(), rt_or_ds->GetHeight());
+    }
+  }
+
   DebugAssert(!(m_dirty_flags & DIRTY_FLAG_INITIAL));
   const u32 update_mask = (m_current_render_pass_flags ? ~0u : ~DIRTY_FLAG_INPUT_ATTACHMENT);
   const u32 dirty = m_dirty_flags & update_mask;
