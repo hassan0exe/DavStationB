@@ -2862,7 +2862,8 @@ void VulkanDevice::ClearRenderTarget(GPUTexture* t, u32 c)
     {
       VulkanTexture* T = static_cast<VulkanTexture*>(t);
 
-      if (IsDeviceNVIDIA())
+      if (IsDeviceNVIDIA() || !m_current_render_area.eq(GSVector4i(0, 0, static_cast<s32>(T->GetWidth()),
+                                                                      static_cast<s32>(T->GetHeight()))))
       {
         EndRenderPass();
       }
@@ -2890,7 +2891,8 @@ void VulkanDevice::ClearDepth(GPUTexture* t, float d)
     // should be failing. Breaking/restarting the render pass isn't enough to work around the bug,
     // it needs an explicit pipeline barrier.
     VulkanTexture* T = static_cast<VulkanTexture*>(t);
-    if (IsDeviceNVIDIA())
+    if (IsDeviceNVIDIA() || !m_current_render_area.eq(GSVector4i(0, 0, static_cast<s32>(T->GetWidth()),
+                                                                    static_cast<s32>(T->GetHeight()))))
     {
       EndRenderPass();
       T->TransitionSubresourcesToLayout(GetCurrentCommandBuffer(), 0, 1, 0, 1, T->GetLayout(), T->GetLayout());
@@ -3436,6 +3438,25 @@ void VulkanDevice::BeginRenderPass()
     }
   }
 
+  // Limit the render area to the scissor, so tile-based GPUs only load/store the tiles that can be drawn to.
+  // A pending clear or invalidate needs the whole target.
+  VkRect2D render_area = {};
+  if (m_num_current_render_targets > 0 || m_current_depth_target)
+  {
+    const VulkanTexture* const rt_or_ds =
+      (m_num_current_render_targets > 0) ? m_current_render_targets[0] : m_current_depth_target;
+    const GSVector4i full_rc =
+      GSVector4i(0, 0, static_cast<s32>(rt_or_ds->GetWidth()), static_cast<s32>(rt_or_ds->GetHeight()));
+    bool needs_full = (m_current_depth_target && m_current_depth_target->GetState() != GPUTexture::State::Dirty);
+    for (u32 i = 0; i < m_num_current_render_targets; i++)
+      needs_full |= (m_current_render_targets[i]->GetState() != GPUTexture::State::Dirty);
+
+    const GSVector4i clamped_rc = m_current_scissor.rintersect(full_rc);
+    m_current_render_area = (needs_full || clamped_rc.rempty()) ? full_rc : clamped_rc;
+    render_area = {{m_current_render_area.left, m_current_render_area.top},
+                   {static_cast<u32>(m_current_render_area.width()), static_cast<u32>(m_current_render_area.height())}};
+  }
+
   if (m_optional_extensions.vk_khr_dynamic_rendering &&
       (m_optional_extensions.vk_khr_dynamic_rendering_local_read ||
        !(m_current_render_pass_flags & GPUPipeline::ColorFeedbackLoop)))
@@ -3517,9 +3538,7 @@ void VulkanDevice::BeginRenderPass()
         ds->SetState(GPUTexture::State::Dirty);
       }
 
-      const VulkanTexture* const rt_or_ds =
-        (m_num_current_render_targets > 0) ? m_current_render_targets[0] : m_current_depth_target;
-      ri.renderArea = {{}, {rt_or_ds->GetWidth(), rt_or_ds->GetHeight()}};
+      ri.renderArea = render_area;
     }
     else
     {
@@ -3590,9 +3609,7 @@ void VulkanDevice::BeginRenderPass()
         ds->SetUseFenceCounter(GetCurrentFenceCounter());
       }
 
-      const VulkanTexture* const rt_or_ds = static_cast<const VulkanTexture*>(
-        (m_num_current_render_targets > 0) ? m_current_render_targets[0] : m_current_depth_target);
-      bi.renderArea.extent = {rt_or_ds->GetWidth(), rt_or_ds->GetHeight()};
+      bi.renderArea = render_area;
     }
     else
     {
@@ -3918,6 +3935,17 @@ void VulkanDevice::SetScissor(const GSVector4i window_rc)
     return;
 
   m_current_scissor = rc;
+  
+  // The render area only covers the scissor the render pass started with, restart it if the new scissor goes outside.
+  if (InRenderPass() && (m_num_current_render_targets > 0 || m_current_depth_target))
+  {
+    const VulkanTexture* const rt_or_ds =
+      (m_num_current_render_targets > 0) ? m_current_render_targets[0] : m_current_depth_target;
+    const GSVector4i clamped_rc =
+      rc.rintersect(GSVector4i(0, 0, static_cast<s32>(rt_or_ds->GetWidth()), static_cast<s32>(rt_or_ds->GetHeight())));
+    if (!clamped_rc.rempty() && !m_current_render_area.rcontains(clamped_rc))
+      EndRenderPass();
+  }
 
   if (m_dirty_flags & DIRTY_FLAG_INITIAL)
     return;

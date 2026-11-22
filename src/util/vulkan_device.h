@@ -501,4 +501,5 @@ private:
   VulkanTextureBuffer* m_current_texture_buffer = nullptr;
   GSVector4i m_current_viewport = GSVector4i::cxpr(0, 0, 1, 1);
   GSVector4i m_current_scissor = GSVector4i::cxpr(0, 0, 1, 1);
+  GSVector4i m_current_render_area = GSVector4i::cxpr(0, 0, 1, 1);
 };
