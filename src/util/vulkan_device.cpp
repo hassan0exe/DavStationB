@@ -3451,8 +3451,15 @@ void VulkanDevice::BeginRenderPass()
     for (u32 i = 0; i < m_num_current_render_targets; i++)
       needs_full |= (m_current_render_targets[i]->GetState() != GPUTexture::State::Dirty);
 
+    // Round the area out to 32 pixels, so it lines up with the GPU's tiles.
+    static constexpr s32 RENDER_AREA_ALIGN = 32;
     const GSVector4i clamped_rc = m_current_scissor.rintersect(full_rc);
-    m_current_render_area = (needs_full || clamped_rc.rempty()) ? full_rc : clamped_rc;
+    const GSVector4i aligned_rc =
+      GSVector4i(clamped_rc.left & ~(RENDER_AREA_ALIGN - 1), clamped_rc.top & ~(RENDER_AREA_ALIGN - 1),
+                 (clamped_rc.right + RENDER_AREA_ALIGN - 1) & ~(RENDER_AREA_ALIGN - 1),
+                 (clamped_rc.bottom + RENDER_AREA_ALIGN - 1) & ~(RENDER_AREA_ALIGN - 1))
+        .rintersect(full_rc);
+    m_current_render_area = (needs_full || clamped_rc.rempty()) ? full_rc : aligned_rc;
     render_area = {{m_current_render_area.left, m_current_render_area.top},
                    {static_cast<u32>(m_current_render_area.width()), static_cast<u32>(m_current_render_area.height())}};
   }
