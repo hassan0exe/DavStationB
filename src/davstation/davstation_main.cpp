@@ -123,7 +123,7 @@ static void SetDefaultSettings(SettingsInterface& si)
   // Hotkeys: hold Back (Hotkey) and press a second button.
   si.ClearSection("Hotkeys");
   si.SetStringValue("Hotkeys", "OpenPauseMenu", "SDL-0/Back & SDL-0/X");
-  si.SetStringValue("Hotkeys", "PowerOff", "SDL-0/Back & SDL-0/Start");
+  // si.SetStringValue("Hotkeys", "PowerOff", "SDL-0/Back & SDL-0/Start");
   si.SetStringValue("Hotkeys", "Reset", "SDL-0/Back & SDL-0/B");
   si.SetStringValue("Hotkeys", "Screenshot", "SDL-0/Back & SDL-0/A");
   si.SetStringValue("Hotkeys", "ToggleWidescreen", "SDL-0/Back & SDL-0/Y");
