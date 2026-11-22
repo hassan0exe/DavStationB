@@ -707,16 +707,36 @@ bool GPU_HW::IsUsingDownsampling() const
   return (m_downsample_mode != GPUDownsampleMode::Disabled && !m_GPUSTAT.display_area_color_depth_24);
 }
 
+// TEMP DIAGNOSTIC: individual drawn rectangles since the last read texture update.
+static std::array<GSVector4i, 64> s_diag_drawn_rects;
+static u32 s_diag_num_drawn_rects = 0;
+static bool s_diag_drawn_overflow = false;
+static void DiagAddDrawnRect(const GSVector4i rect)
+{
+  if (s_diag_num_drawn_rects < s_diag_drawn_rects.size())
+    s_diag_drawn_rects[s_diag_num_drawn_rects++] = rect;
+  else
+    s_diag_drawn_overflow = true;
+}
+static void DiagClearDrawnRects()
+{
+  s_diag_num_drawn_rects = 0;
+  s_diag_drawn_overflow = false;
+}
+
 void GPU_HW::SetFullVRAMDirtyRectangle()
 {
   m_vram_dirty_draw_rect = VRAM_SIZE_RECT;
   m_draw_mode.SetTexturePageChanged();
+  DiagClearDrawnRects();
+  DiagAddDrawnRect(VRAM_SIZE_RECT);
 }
 
 void GPU_HW::ClearVRAMDirtyRectangle()
 {
   m_vram_dirty_draw_rect = INVALID_RECT;
   m_vram_dirty_write_rect = INVALID_RECT;
+  DiagClearDrawnRects();
 }
 
 void GPU_HW::AddWrittenRectangle(const GSVector4i rect)
@@ -731,11 +751,13 @@ void GPU_HW::AddDrawnRectangle(const GSVector4i rect)
   // changes, or it samples a larger region, so we can get away without doing so. This reduces copies considerably in
   // games like Mega Man Legends 2.
   m_vram_dirty_draw_rect = m_vram_dirty_draw_rect.runion(rect);
+  DiagAddDrawnRect(rect);
 }
 
 void GPU_HW::AddUnclampedDrawnRectangle(const GSVector4i rect)
 {
   m_vram_dirty_draw_rect = m_vram_dirty_draw_rect.runion(rect);
+  DiagAddDrawnRect(rect);
   SetTexPageChangedOnOverlap(m_vram_dirty_draw_rect);
 }
 
@@ -1708,6 +1730,9 @@ void GPU_HW::UpdateVRAMReadTexture(bool drawn, bool written)
     // TEMP DIAGNOSTIC: log the copies of one frame every 300 frames.
     if ((System::GetFrameNumber() % 300) == 0)
       WARNING_LOG("Copy diag frame {}: copied {}", System::GetFrameNumber(), rect);
+
+    if (dbit & TEXPAGE_DIRTY_DRAWN_RECT)
+      DiagClearDrawnRects();
 
     if (m_vram_texture->IsMultisampled())
     {
@@ -2916,13 +2941,15 @@ ALWAYS_INLINE_RELEASE void GPU_HW::CheckForTexPageOverlap(GSVector4i uv_rect)
 
     if (update_drawn || update_written)
     {
-      // TEMP DIAGNOSTIC: log the copies of one frame every 300 frames.
-      if ((System::GetFrameNumber() % 300) == 0)
+      // TEMP DIAGNOSTIC: classify the copies of one frame every 300 frames.
+      if (update_drawn && (System::GetFrameNumber() % 300) == 0)
       {
-        const GSVector4i dirty = update_drawn ? m_vram_dirty_draw_rect : m_vram_dirty_write_rect;
-        const GSVector4i overlap = m_current_uv_rect.rintersect(dirty);
-        WARNING_LOG("Copy diag frame {}: dirty {} uv {} overlap {}x{} of dirty {}x{}", System::GetFrameNumber(), dirty,
-                    m_current_uv_rect, overlap.width(), overlap.height(), dirty.width(), dirty.height());
+        bool real = s_diag_drawn_overflow;
+        for (u32 i = 0; i < s_diag_num_drawn_rects && !real; i++)
+          real = m_current_uv_rect.rintersects(s_diag_drawn_rects[i]);
+        WARNING_LOG("Copy class frame {}: {} ({} rects) uv {} dirty {}", System::GetFrameNumber(),
+                    s_diag_drawn_overflow ? "OVERFLOW" : (real ? "REAL" : "FALSE"), s_diag_num_drawn_rects,
+                    m_current_uv_rect, m_vram_dirty_draw_rect);
       }
 
       if (m_batch_index_count > 0)
