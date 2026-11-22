@@ -85,9 +85,10 @@ static void SetDefaultSettings(SettingsInterface& si)
   si.SetStringValue("GPU", "Renderer", Settings::GetRendererName(GPURenderer::HardwareVulkan));
   si.SetBoolValue("GPU", "ThreadedPresentation", true);
   si.SetBoolValue("GPU", "TrueColor", false);
-  si.SetBoolValue("GPU", "ScaledDithering", false);
-  si.SetBoolValue("GPU", "UseSoftwareRendererForReadbacks", false);
-
+  si.SetBoolValue("GPU", "ScaledDithering", true);
+  si.SetBoolValue("GPU", "UseSoftwareRendererForReadbacks", true);
+  si.SetBoolValue("GPU", "PGXPEnable", true);
+  
   // Controller 1, same layout as the Mini settings on the device.
   si.ClearSection("Pad1");
   si.SetStringValue("Pad1", "Type", "AnalogController");
