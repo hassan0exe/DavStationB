@@ -3462,6 +3462,19 @@ void VulkanDevice::BeginRenderPass()
     m_current_render_area = (needs_full || clamped_rc.rempty()) ? full_rc : aligned_rc;
     render_area = {{m_current_render_area.left, m_current_render_area.top},
                    {static_cast<u32>(m_current_render_area.width()), static_cast<u32>(m_current_render_area.height())}};
+
+    // TEMP EXPERIMENT: make the previous render pass's writes visible before this one starts.
+    const VkMemoryBarrier barrier = {
+      VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+      VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+      VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT |
+        VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
+    vkCmdPipelineBarrier(GetCurrentCommandBuffer(),
+                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                           VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                         0, 1, &barrier, 0, nullptr, 0, nullptr);
   }
 
   if (m_optional_extensions.vk_khr_dynamic_rendering &&
