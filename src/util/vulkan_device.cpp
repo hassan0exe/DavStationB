@@ -3451,19 +3451,12 @@ void VulkanDevice::BeginRenderPass()
     for (u32 i = 0; i < m_num_current_render_targets; i++)
       needs_full |= (m_current_render_targets[i]->GetState() != GPUTexture::State::Dirty);
 
-    // Round the area out to 32 pixels, so it lines up with the GPU's tiles.
-    static constexpr s32 RENDER_AREA_ALIGN = 32;
     const GSVector4i clamped_rc = m_current_scissor.rintersect(full_rc);
-    const GSVector4i aligned_rc =
-      GSVector4i(clamped_rc.left & ~(RENDER_AREA_ALIGN - 1), clamped_rc.top & ~(RENDER_AREA_ALIGN - 1),
-                 (clamped_rc.right + RENDER_AREA_ALIGN - 1) & ~(RENDER_AREA_ALIGN - 1),
-                 (clamped_rc.bottom + RENDER_AREA_ALIGN - 1) & ~(RENDER_AREA_ALIGN - 1))
-        .rintersect(full_rc);
-    m_current_render_area = (needs_full || clamped_rc.rempty()) ? full_rc : aligned_rc;
+    m_current_render_area = (needs_full || clamped_rc.rempty()) ? full_rc : clamped_rc;
     render_area = {{m_current_render_area.left, m_current_render_area.top},
                    {static_cast<u32>(m_current_render_area.width()), static_cast<u32>(m_current_render_area.height())}};
 
-    // TEMP EXPERIMENT: make the previous render pass's writes visible before this one starts.
+    // Make the previous render pass's writes visible first, Mali can overlap render passes with partial areas otherwise.
     const VkMemoryBarrier barrier = {
       VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
       VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
@@ -3978,24 +3971,6 @@ void VulkanDevice::PreDrawCheck()
 {
   if (!InRenderPass())
     BeginRenderPass();
-
-  // TEMP DIAGNOSTIC: check the render area contains the scissor for every draw.
-  if (m_num_current_render_targets > 0 || m_current_depth_target)
-  {
-    static u32 s_render_area_warnings = 0;
-    const VulkanTexture* const rt_or_ds =
-      (m_num_current_render_targets > 0) ? m_current_render_targets[0] : m_current_depth_target;
-    const GSVector4i clamped_rc = m_current_scissor.rintersect(
-      GSVector4i(0, 0, static_cast<s32>(rt_or_ds->GetWidth()), static_cast<s32>(rt_or_ds->GetHeight())));
-    if (!clamped_rc.rempty() && !m_current_render_area.rcontains(clamped_rc) && s_render_area_warnings < 20)
-    {
-      s_render_area_warnings++;
-      WARNING_LOG("Render area {},{} {},{} does not contain scissor {},{} {},{} (target {}x{})",
-                  m_current_render_area.left, m_current_render_area.top, m_current_render_area.right,
-                  m_current_render_area.bottom, clamped_rc.left, clamped_rc.top, clamped_rc.right, clamped_rc.bottom,
-                  rt_or_ds->GetWidth(), rt_or_ds->GetHeight());
-    }
-  }
 
   DebugAssert(!(m_dirty_flags & DIRTY_FLAG_INITIAL));
   const u32 update_mask = (m_current_render_pass_flags ? ~0u : ~DIRTY_FLAG_INPUT_ATTACHMENT);
