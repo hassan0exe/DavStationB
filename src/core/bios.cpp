@@ -350,6 +350,26 @@ std::optional<BIOS::Image> BIOS::GetBIOSImage(ConsoleRegion region, Error* error
     image = LoadImageFromFile(Path::Combine(EmuFolders::Bios, bios_name).c_str(), error);
   }
 
+  // No BIOS found, fall back to the bundled OpenBIOS.
+  if (!image.has_value() && Host::GetBoolSettingValue("BIOS", "UseOpenBIOSFallback", true))
+  {
+    const std::string openbios_path = Path::Combine(EmuFolders::Resources, "openbios.bin");
+    if (FileSystem::FileExists(openbios_path.c_str()))
+    {
+      Error openbios_error;
+      image = LoadImageFromFile(openbios_path.c_str(), &openbios_error);
+      if (image.has_value())
+      {
+        INFO_LOG("No BIOS found, using the bundled OpenBIOS.");
+        Error::Clear(error);
+      }
+      else
+      {
+        ERROR_LOG("Failed to load the bundled OpenBIOS: {}", openbios_error.GetDescription());
+      }
+    }
+  }
+
   // verify region
   if (image.has_value() && (!image->info || !IsValidBIOSForRegion(region, image->info->region)))
   {

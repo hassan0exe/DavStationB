@@ -3205,6 +3205,11 @@ void FullscreenUI::DrawBIOSSettingsPage()
 
   DrawFolderSetting(bsi, FSUI_CSTR("BIOS Directory"), "BIOS", "SearchDirectory", EmuFolders::Bios);
 
+  DrawToggleSetting(bsi, FSUI_CSTR("Use OpenBIOS When No BIOS Is Found"),
+                    FSUI_CSTR("Boots games with the bundled open-source BIOS when no BIOS image is found. Some games "
+                              "may not work."),
+                    "BIOS", "UseOpenBIOSFallback", true);
+
   MenuHeading(FSUI_CSTR("Patches"));
 
   DrawToggleSetting(bsi, FSUI_CSTR("Enable Fast Boot"),
