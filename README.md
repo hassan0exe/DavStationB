@@ -93,3 +93,7 @@ To use the tag in a build file or workflow, clone with `--branch v1.0.0` instead
 
 ### Launcher / Installer
 - First run: BIOS folder now found on the first launch (no restart needed)
+
+### Folders
+- settings (~/.local/share/davstation)
+- saves (~/.local/share/davstation/savestates)
