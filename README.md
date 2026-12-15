@@ -95,5 +95,5 @@ To use the tag in a build file or workflow, clone with `--branch v1.0.0` instead
 - First run: BIOS folder now found on the first launch (no restart needed)
 
 ### Folders
-- settings (~/.local/share/davstation)
-- saves (~/.local/share/davstation/savestates)
+- Settings /home/ark/.local/share/davstation
+- Game Savestates in /home/ark/.local/share/davstation/savestates
